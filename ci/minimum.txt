@@ -1,0 +1,7 @@
+geopandas==1.0.0
+networkx==3.2.1
+numpy==1.26.4
+pandas==2.2.3
+partridge==1.1.2
+pyproj==3.6.1
+shapely==2.0.4

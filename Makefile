@@ -1,5 +1,5 @@
 test:
-	PYTHONPATH=. MPLBACKEND="agg" coverage run --source peartree -m py.test --verbose
+	MPLBACKEND=Agg python -m pytest
 
 performance:
 	PYTHONPATH=. MPLBACKEND="agg" pytest profiler/test_graph_assembly.py -s
@@ -35,7 +35,8 @@ install-graph-tool:
 	apt-get install python3-graph-tool && \
 	pip install pycairo
 
-pypi-release:
-	if [ -d dist ]; then rm -Rf dist; fi
-	python setup.py bdist_wheel
-	twine upload dist/*
+dist:
+	python -m build
+	python -m twine check --strict dist/*
+
+.PHONY: test dist

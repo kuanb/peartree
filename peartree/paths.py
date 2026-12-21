@@ -1,11 +1,15 @@
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 import networkx as nx
 import numpy as np
 import partridge as ptg
 
+from .feed import InvalidGTFS as InvalidGTFS
+from .feed import load_service_day, require_scheduled_service
+from .geometry import route_patterns
 from .graph import (generate_empty_md_graph, generate_summary_graph_elements,
                     make_synthetic_system_network, populate_graph)
+from .parallel import _default_wait as _calculate_means_default
 from .synthetic import SyntheticTransitNetwork
 from .toolkit import generate_random_name
 from .utilities import generate_nodes_gdf_from_graph, log
@@ -13,119 +17,23 @@ from .utilities import generate_nodes_gdf_from_graph, log
 FALLBACK_STOP_COST_DEFAULT = (30 * 60)  # 30 minutes, converted to seconds
 
 
-class InvalidGTFS(Exception):
-    # Let's have a custom exception for when we read in GTFS files
-    pass
-
-
 class InvalidTimeBracket(Exception):
     pass
 
 
-def _calculate_means_default(
-        target_time_start: float,
-        target_time_end: float,
-        arrival_times: List) -> float:
-    # This is the default method that is provided to the load feed operation
-    # and applied to the observed arrival times at a given stop. From this
-    # array of arrival times, the average delay between stops is calcualted
-    if len(arrival_times) < 2:
-        return np.nan
+def get_representative_feed(file_loc, day_type='busiest', *, service_date=None) -> ptg.gtfs.Feed:
+    """Load a Partridge feed filtered to one service date.
 
-    # Make sure that values are in ascending order (also converts to list)
-    arrival_times = np.array(arrival_times)
-    arrival_times.sort()
-
-    # Recast as numpy array
-    first = arrival_times[1:]
-    second = arrival_times[:-1]
-    wait_seconds = list(first - second)
-
-    # Recast arrival times as just a python list
-    arrival_times = list(arrival_times)
-
-    # Also ensure that both the first and last trip include context
-    # framed by the evaluation time period
-    from_start_time_to_first_arrival = arrival_times[0] - target_time_start
-    wait_seconds.append(from_start_time_to_first_arrival)
-
-    from_last_arrival_to_end_time = target_time_end - arrival_times[-1]
-    wait_seconds.append(from_last_arrival_to_end_time)
-
-    # Note: Can implement something more substantial here that takes into
-    #       account divergent/erratic performance or intentional timing
-    #       clusters that are not evenly dispersed in a custom method that
-    #       would replace this default method
-    na = np.array(wait_seconds)
-
-    # Prune 0-second delays as these excessively reduce wait-time estimates
-    na_no_zeroes = na[na > 0]
-
-    # Naive implementation: halve the headway to get average wait time
-    average_wait = na_no_zeroes.mean() / 2
-    return average_wait
-
-
-def get_representative_feed(file_loc: str,
-                            day_type: str='busiest') -> ptg.gtfs.Feed:
+    By default, choose the earliest date among those with the most trips.
+    Pass a date or ISO date string as ``service_date`` to select a specific
+    operating day. Calendar additions and removals apply in both cases.
+    The input can be a GTFS ZIP file or a directory of GTFS tables.
     """
-    Given a filepath, extract a partridge feed object, holding a \
-    representative set of schedule patterns, extracted from the GTFS zip \
-    file, as a set of pandas DataFrames.
-
-    Parameters
-    ----------
-    file_loc : str
-        The location (filepath) of the GTFS zip file.
-    day_type : str
-        The name of the type of representative feed desired. Currently, only \
-        one type is supported, busiest. This extracts the schedule pattern \
-        for a day that has the most service on it. This is determined by the \
-        day with the most trips on it.
-
-    Returns
-    -------
-    feed : ptg.gtfs.Feed
-        A partridge feed object, holding related schedule information as \
-        pandas DataFrames for the busiest day in the available schedule.
-    """
-
-    # Extract service ids and then trip counts by those dates
-    try:
-        service_ids_by_date = ptg.read_service_ids_by_date(file_loc)
-        trip_counts_by_date = ptg.read_trip_counts_by_date(file_loc)
-
-    # Raised by partridge if no valid dates returned
-    except AssertionError:
-        # Make sure we have some valid values returned in trips
-        raise InvalidGTFS('No valid trip counts by date '
-                          'were identified in GTFS.')
-
-    # TODO: Due to partridge's assertion error being raised, this
-    #       check may no longer be needed.
-    if not len(trip_counts_by_date.items()):
-        # Otherwise, error out
-        raise InvalidGTFS('No valid trip counts by date '
-                          'were identified in GTFS.')
-
-    # At this point, different methods can be implemented to help select how
-    # to pick which date/schedule id to use
-    if day_type == 'busiest':
-        # Choose the service id that has the most trips associated with it
-        (selected_date,
-         trip_count) = max(trip_counts_by_date.items(), key=lambda p: p[1])
-    else:
-        raise NotImplementedError('Unsupported day type string supplied.')
-
-    log('Selected_date: {}'.format(selected_date))
-    log('Number of trips on that date: {}'.format(trip_count))
-
-    all_service_ids = '\n\t'.join(service_ids_by_date[selected_date])
-    log('\nAll related service IDs: \n\t{}'.format(all_service_ids))
-
-    sub = service_ids_by_date[selected_date]
-    feed_query = {'trips.txt': {'service_id': sub}}
-    return ptg.load_feed(file_loc, view=feed_query)
+    if day_type != 'busiest':
+        raise NotImplementedError(f'Unsupported day type: {day_type!r}')
+    feed, selected, trip_count = load_service_day(file_loc, service_date)
+    log(f'Selected service date {selected} with {trip_count} trips.')
+    return feed
 
 
 def load_feed_as_graph(feed: ptg.gtfs.Feed,
@@ -139,7 +47,9 @@ def load_feed_as_graph(feed: ptg.gtfs.Feed,
                        fallback_stop_cost: bool=FALLBACK_STOP_COST_DEFAULT,
                        interpolate_times: bool=True,
                        impute_walk_transfers: bool=False,
-                       use_multiprocessing: bool=False):
+                       use_multiprocessing: bool=False,
+                       *,
+                       include_route_geometry: bool=False):
     """
     Convert a feed object into a NetworkX Graph, or connect to an existing \
     NetworkX graph if one is supplied.
@@ -188,8 +98,9 @@ def load_feed_as_graph(feed: ptg.gtfs.Feed,
         A flag to indicate whether to add in walk connections between nodes \
         that are close enough, as measured using connection_trheshold
     use_multiprocessing: bool
-        A flag to indicate whether or not to leverage multiprocessing where \
-        available to attempt to speed up trivially parallelizable operations
+        Deprecated compatibility argument. Graph costing runs serially.
+    include_route_geometry : bool
+        Preserve separate WGS84 route patterns for plotting.
 
     Returns
     -------
@@ -203,12 +114,14 @@ def load_feed_as_graph(feed: ptg.gtfs.Feed,
         name = generate_random_name()
 
     # Some sanity checking, to make sure only positive values are provided
-    if (start_time < 0) or (end_time < 0):
+    if not np.isfinite([start_time, end_time]).all() or start_time < 0 or end_time < 0:
         raise InvalidTimeBracket('Invalid start or end target times provided.')
 
     if end_time <= start_time:
         raise InvalidTimeBracket('Invalid ordering: Start time '
                                  'is greater than end time.')
+
+    require_scheduled_service(feed)
 
     (summary_edge_costs,
      wait_times_by_stop) = generate_summary_graph_elements(feed,
@@ -222,7 +135,7 @@ def load_feed_as_graph(feed: ptg.gtfs.Feed,
     # This is a flag used to check if we need to run any additional steps
     # after the feed is returned to ensure that new nodes and edge can connect
     # with existing ones (if they exist/a graph is passed in)
-    existing_graph_supplied = bool(existing_graph)
+    existing_graph_supplied = existing_graph is not None
 
     # G is either a new MultiDiGraph or one pass from before
     if existing_graph_supplied:
@@ -233,14 +146,12 @@ def load_feed_as_graph(feed: ptg.gtfs.Feed,
     else:
         G = generate_empty_md_graph(name)
 
-    return populate_graph(G,
-                          name,
-                          feed,
-                          wait_times_by_stop,
-                          summary_edge_costs,
-                          connection_threshold,
-                          walk_speed_kmph,
-                          impute_walk_transfers)
+    patterns = route_patterns(feed, name, start_time, end_time) if include_route_geometry else ()
+    populate_graph(G, name, feed, wait_times_by_stop, summary_edge_costs,
+                   connection_threshold, walk_speed_kmph, impute_walk_transfers)
+    if patterns:
+        G.graph['route_patterns'] = (*G.graph.get('route_patterns', ()), *patterns)
+    return G
 
 
 def load_synthetic_network_as_graph(
@@ -290,7 +201,7 @@ def load_synthetic_network_as_graph(
     # This is a flag used to check if we need to run any additional steps
     # after the feed is returned to ensure that new nodes and edge can connect
     # with existing ones (if they exist/a graph is passed in)
-    existing_graph_supplied = bool(existing_graph)
+    existing_graph_supplied = existing_graph is not None
 
     # G is either a new MultiDiGraph or one pass from before
     if existing_graph_supplied:

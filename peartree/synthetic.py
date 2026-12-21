@@ -1,216 +1,65 @@
 import abc
 import warnings
-from functools import partial
+from math import isfinite
 from typing import Any, Dict, Iterable, List, Optional
 
 import geopandas as gpd
 import pandas as pd
 import pyproj
-from shapely.geometry import LineString, MultiPoint, Point, shape
-from shapely.ops import linemerge, split, transform
+from shapely.geometry import LineString, Point, shape
+from shapely.ops import substring, transform
 
 from .toolkit import generate_random_name
 
 
-def _generate_point_array_override(
-        mp_array: Iterable[Point],
-        route_shape: LineString,
-        existing_graph_nodes: gpd.GeoDataFrame,
-        stop_distance_distribution: float) -> Iterable[Point]:
-    # TODO: Better parameterize the factor used with the distance distribution
-    # Figure that we give a 10% "give" - this is, if a stop is within
-    # 10% of the target segment distance, then it should be re-assigned
-    # to that stop
-    reasonable_distance = 0.5 * stop_distance_distribution
-
-    # TODO: Better parameterize the buffer distance setting here
-    # Find the nearby stops for the target line from those available
-    buffer_distance = 10  # meters
-    buffered = route_shape.buffer(buffer_distance)
-
-    try:
-        # Use spatial index if available
-        egn_sindex = existing_graph_nodes.sindex
-        possibles = list(egn_sindex.intersection(route_shape.bounds))
-        existing_graph_nodes_sub = existing_graph_nodes.iloc[possibles]
-        intersects_mask = existing_graph_nodes_sub.intersects(buffered)
-        intersecting_stops_gdf = existing_graph_nodes_sub[intersects_mask]
-
-    except Exception:
-        # Otherwise skip the spatial index and just intersect
-        # against all geometries in the GeoDataFrame
-        intersects_mask = existing_graph_nodes.intersects(buffered)
-        intersecting_stops_gdf = existing_graph_nodes[intersects_mask]
-
-    # If we encounter a situation where there are no nearby nodes, bail
-    # early and just retyurn the original input array
-    if len(intersecting_stops_gdf) == 0:
-        return mp_array
-
-    # TODO: Right now we only consider the stops as points (shapes),
-    #       but in the future should aim to reuse graph nodes that are
-    #       the same location by passing along the node id
-    intersecting_stops = intersecting_stops_gdf['geometry'].values
-
-    mp_array_override = []
-    for pt in mp_array:
-        # TODO: This is can be super slow, is there a potentially
-        #       faster path or is the fact that this is only a subset
-        #       of all stop nodes mean that the number of points being
-        #       evaluated is acceptably small?
-        dists = intersecting_stops_gdf.distance(pt).values
-
-        # Skip if the closest existing stop is still too far away
-        if dists.min() > reasonable_distance:
-            mp_array_override.append(pt)
-            continue
-
-        # TODO: This mask operation is slow - is there a faster way?
-        dists_mask = dists <= dists.min()
-        sub_g_nodes = intersecting_stops[dists_mask]
-
-        # Handle edge cases where matches are not captured
-        if len(sub_g_nodes) == 0:
-            mp_array_override.append(pt)
-            continue
-
-        # Otherwise, we should pass the first nearest stop node
-        # as the new stop location
-        first_nearest = sub_g_nodes[0]
-
-        # But still make sure that it is on the line because
-        # we need to use the points to break up the line and get the
-        # segment distances in the next step
-        adj_projected = route_shape.project(first_nearest)
-        adjusted_nearest = route_shape.interpolate(adj_projected,
-                                                   normalized=True)
-        mp_array_override.append(adjusted_nearest)
-
-    return mp_array_override
-
-
 def generate_meter_projected_chunks(
         route_shape: LineString,
-        custom_stops: Optional[List[List[float]]]=None,
-        stop_distance_distribution: int=None,
-        from_proj='epsg:4326',
-        to_proj='epsg:2163',
-        existing_graph_nodes: Optional[pd.DataFrame]=None) -> List[LineString]:
-
-    # Reproject 4326 lat/lon coordinates to equal area
-    project = partial(
-        pyproj.transform,
-        # source coordinate system
-        pyproj.Proj(init=from_proj, preserve_units=True),
-        # destination coordinate system
-        pyproj.Proj(init=to_proj, preserve_units=True))
-
-    rs2 = transform(project, route_shape)  # apply projection
-
-    # Two ways to break apart this route into chunks:
-    #   1. Using custom stops as break points (this one takes precedence)
-    #   2. Using a custom distance to segment out the route
-
-    # In either case, we need to generate mp_array such that we have
-    # target stops or "break points" for the route line shape
-
-    # Path 1 if available
+        custom_stops: Optional[List[List[float]]] = None,
+        stop_distance_distribution: float | None = None,
+        from_proj='EPSG:4326',
+        to_proj='EPSG:2163',
+        existing_graph_nodes: Optional[gpd.GeoDataFrame] = None) -> List[LineString]:
+    """Split a route along its measured arc length in a meter-based CRS."""
+    source = pyproj.CRS.from_user_input(from_proj)
+    target = pyproj.CRS.from_user_input(to_proj)
+    if not target.is_projected or any(axis.unit_conversion_factor != 1 for axis in target.axis_info[:2]):
+        raise ValueError('Stop spacing requires a projected CRS with meter units.')
+    project = pyproj.Transformer.from_crs(source, target, always_xy=True).transform
+    route = transform(project, route_shape)
+    if route.is_empty or not isfinite(route.length) or route.length <= 0:
+        raise ValueError('The route must have a finite, positive projected length.')
+    length = route.length
     if custom_stops is not None:
-        mp_array = []
-        for custom_stop in custom_stops:
-            # Now reproject with cast point geometry
-            custom_stop_proj = transform(project, Point(custom_stop))
-            interp_stop = rs2.interpolate(rs2.project(custom_stop_proj))
-            mp_array.append(interp_stop)
-
-    # Otherwise we go with path 2
+        offsets = [route.project(transform(project, Point(stop))) for stop in custom_stops]
     else:
-        # Sanity check (this should never occur due to checks in class init)
-        if stop_distance_distribution is None:
-            raise ValueError(('Auto stop assignment triggered, but '
-                              'stop_distance_distribution is Nonetype'))
+        if stop_distance_distribution is None or stop_distance_distribution <= 0:
+            raise ValueError('stop_distance_distribution must be positive.')
+        segments = max(1, round(length / stop_distance_distribution))
+        offsets = [length * i / segments for i in range(1, segments)]
+        if existing_graph_nodes is not None and not existing_graph_nodes.empty and offsets:
+            nearby = existing_graph_nodes.to_crs(target)
+            near_indices = nearby.sindex.query(route.buffer(10), predicate='intersects')
+            nearby = nearby.geometry.iloc[near_indices]
+            if not nearby.empty:
+                for i, offset in enumerate(offsets):
+                    distances = nearby.distance(route.interpolate(offset))
+                    if distances.min() <= stop_distance_distribution / 2:
+                        closest = nearby.iloc[distances.to_numpy().argmin()]
+                        offsets[i] = route.project(closest)
 
-        # Divide the target route into roughly equal length segments
-        # and get the number that would be needed to accomplish this
-        stop_count = round(rs2.length / stop_distance_distribution)
-
-        # Create the array of break points/joints
-        mp_array = []
-        for i in range(1, stop_count):
-            fr = (i / stop_count)
-            mp_array.append(rs2.interpolate(fr, normalized=True))
-
-        # At this point, we have an array of what might be described as
-        # "potential stops." From these stops, we want to look to see if there
-        # are nearby stop alternatives that are existing stops used by the
-        # current network graph. If there are, then we should use those
-        # instead.
-        if existing_graph_nodes is not None and len(existing_graph_nodes) > 0:
-            mp_array_override = _generate_point_array_override(
-                mp_array,
-                rs2,
-                existing_graph_nodes,
-                stop_distance_distribution)
-
-            # Now that mp_array_override has been fully populated,
-            # can now override the original array holding the estimated
-            # stop point locations
-            mp_array = mp_array_override
-
-    # Cast array as a Shapely object
-    splitter = MultiPoint(mp_array)
-
-    # 1 meter buffer to address floating point discrepencies
-    chunks = split(rs2, splitter.buffer(1))
-
-    # TODO: Potential for length errors with this 1 meter
-    #       threshold check
-
-    # Take chunks and merge in the small lines
-    # from intersection inside of the buffered circles
-    # and attach to nearest larger line
-    clean_chunks = [chunks[0]]
-    r = len(chunks)
-    for c in range(1, r):
-        latest = clean_chunks[-1]
-        current = chunks[c]
-        # Again, this is a week point of the buffer of
-        # 1 meter method
-        if latest.length <= 2:
-            # Merge in the small chunks with the larger chunks
-            clean_chunks[-1] = linemerge([latest, current])
-        else:
-            clean_chunks.append(current)
-
-    return clean_chunks
+    # Endpoints are always stops. Collapse duplicate projected locations.
+    boundaries = [0.0]
+    for offset in sorted(offsets):
+        if offset - boundaries[-1] > 1e-6 and length - offset > 1e-6:
+            boundaries.append(offset)
+    boundaries.append(length)
+    return [substring(route, start, end) for start, end in zip(boundaries, boundaries[1:])]
 
 
-def generate_stop_points(chunks: List[LineString]) -> List[Point]:
-    all_points = []
-
-    # First point is the first node on the first line
-    first_chunk = chunks[0].coords
-    first_pt = [Point(p) for p in first_chunk][0]
-    all_points.append(first_pt)
-
-    # Then for all other points, we get from the end of each line
-    for chunk in chunks:
-        last_pt = [Point(p) for p in chunk.coords][-1]
-        all_points.append(last_pt)
-
-    # Now we need to convert to a Shapely object
-    ap_ma = MultiPoint(all_points)
-
-    # So we can reproject back out of equal area to 4326
-    project = partial(
-        pyproj.transform,
-        pyproj.Proj(init='epsg:2163'),  # source coordinate system
-        pyproj.Proj(init='epsg:4326'))  # destination coordinate system
-
-    ap_ma_reproj = transform(project, ap_ma)  # apply projection
-
-    # Final step will be to pull out all points back into a list
-    return [p for p in ap_ma_reproj]
+def generate_stop_points(chunks: List[LineString], from_proj='EPSG:2163') -> List[Point]:
+    transform_xy = pyproj.Transformer.from_crs(from_proj, 'EPSG:4326', always_xy=True).transform
+    coords = [chunks[0].coords[0], *(chunk.coords[-1] for chunk in chunks)]
+    return [Point(transform_xy(*xy)) for xy in coords]
 
 
 def generate_stop_ids(stops_count: int) -> List[str]:
@@ -232,7 +81,9 @@ def generate_nodes_df(
     stop_lons = []
     mode_col = []
 
-    default_avg_cost = headway / 2
+    default_avg_cost = float(wait_time_cost_method(headway))
+    if not isfinite(default_avg_cost) or default_avg_cost < 0:
+        raise ValueError('Synthetic boarding cost must be finite and nonnegative.')
 
     for point in all_points:
         avg_costs.append(default_avg_cost)
@@ -265,7 +116,6 @@ def generate_edges_df(
     from_stop_ids = []
     to_stop_ids = []
     edge_costs = []
-    mode_col = []
 
     paired_nodes = list(zip(stop_ids[:-1], stop_ids[1:]))
 
@@ -289,7 +139,7 @@ def generate_edges_df(
         l_km = chunks[i].length / 1000  # distance in km
 
         # Note: Average speed is to be supplied in kmph
-        in_hours = round(l_km / avg_speed, 3)
+        in_hours = l_km / avg_speed
         # Convert to seconds
         in_seconds = in_hours * 60 * 60
         edge_costs.append(in_seconds)
@@ -303,47 +153,41 @@ def generate_edges_df(
     return edges_df
 
 
+def _coordinates(value, label):
+    if (not isinstance(value, (tuple, list)) or len(value) != 2
+            or any(type(v) not in (int, float) or not isfinite(v) for v in value)
+            or not -180 <= value[0] <= 180 or not -90 <= value[1] <= 90):
+        raise ValueError(f'{label} must be [longitude, latitude] in WGS84.')
+
+
 def _validate_feature_properties(props: Dict) -> Dict:
-    fresh_props = {}
-
-    if 'headway' in props:
-        fresh_props['headway'] = float(props['headway'])
-
-    if 'average_speed' in props:
-        fresh_props['average_speed'] = float(props['average_speed'])
-
+    if not isinstance(props, dict):
+        raise ValueError('Synthetic route properties must be a JSON object.')
+    checked = {}
+    for key, output in [('headway', 'headway'), ('average_speed', 'average_speed'),
+                        ('stop_distance_distribution', 'stop_dist')]:
+        if key in props:
+            value = props[key]
+            if type(value) not in (int, float) or not isfinite(value) or value <= 0:
+                raise ValueError(f'{key} must be a positive finite number.')
+            checked[output] = float(value)
     if 'bidirectional' in props:
-        fresh_props['bidirectional'] = bool(props['bidirectional'])
-
+        if type(props['bidirectional']) is not bool:
+            raise ValueError('bidirectional must be a JSON Boolean.')
+        checked['bidirectional'] = props['bidirectional']
     if 'mode' in props:
-        # GTFS mode types are held as strings
-        fresh_props['mode'] = str(props['mode'])
-
-    # For this section, either the custom stops of the stop distance
-    # value must be set
+        checked['mode'] = str(props['mode'])
+    else:
+        warnings.warn('No mode id supplied for synthetic route, leaving blank.', stacklevel=2)
     if 'stops' in props:
-        # Make sure that this value is supplied as a list
-        if isinstance(props['stops'], list):
-            fresh_props['custom_stops'] = props['stops']
-
-    if 'stop_distance_distribution' in props:
-        fresh_props['stop_dist'] = float(props['stop_distance_distribution'])
-
-    # Sanity check; if both custom stops and stops distance are None
-    # then we cannot proceed
-    no_stops = 'custom_stops' not in fresh_props
-    no_dist = 'stop_dist' not in fresh_props
-    if no_stops and no_dist:
-        raise ValueError('Synthetic network addition must have either '
-                         'custom stops or stops distance default set.')
-
-    if 'mode' not in fresh_props:
-        # Mode id based on GTFS mode spec - routes supplied absent modes
-        # may lead to undesired effects
-        warnings.warn(
-            'No mode id supplied for synthetic route, leaving blank.')
-
-    return fresh_props
+        if not isinstance(props['stops'], list):
+            raise ValueError('stops must be an array of [longitude, latitude] coordinates.')
+        for stop in props['stops']:
+            _coordinates(stop, 'Synthetic stop')
+        checked['custom_stops'] = props['stops']
+    if 'custom_stops' not in checked and 'stop_dist' not in checked:
+        raise ValueError('Supply stops or stop_distance_distribution for every synthetic route.')
+    return checked
 
 
 class SyntheticTransitLine(abc.ABC):
@@ -361,8 +205,17 @@ class SyntheticTransitLine(abc.ABC):
         # All values have defaults built in; which are overridden when the
         # user supplies, through the TransitJSON, custom values for those
         # properties.
-        feature_props = feature['properties']
-        props = _validate_feature_properties(feature_props)
+        if not isinstance(feature, dict) or feature.get('type') != 'Feature':
+            raise ValueError('Synthetic routes must be GeoJSON Features.')
+        geometry = feature.get('geometry')
+        if not isinstance(geometry, dict) or geometry.get('type') != 'LineString':
+            raise ValueError('Synthetic route geometry must be a GeoJSON LineString.')
+        coordinates = geometry.get('coordinates')
+        if not isinstance(coordinates, (list, tuple)) or len(coordinates) < 2:
+            raise ValueError('Synthetic route requires at least two coordinates.')
+        for coord in coordinates:
+            _coordinates(coord, 'Synthetic route coordinate')
+        props = _validate_feature_properties(feature.get('properties'))
 
         self._mode = props.get('mode', None)
 
@@ -370,7 +223,7 @@ class SyntheticTransitLine(abc.ABC):
         self._headway = props.get('headway', 30 * 60)
         self._wait_time_cost_method = wait_time_cost_method
 
-        # Speed is measured in miles per hour
+        # Speed is measured in kilometers per hour
         self._average_speed = props.get('average_speed', 8)
 
         self._bidirectional = props.get('bidirectional', False)
@@ -384,7 +237,12 @@ class SyntheticTransitLine(abc.ABC):
         stop_distance = props.get('stop_dist', 402)
 
         # We require this GeoJSON coordinate component to be valid format
-        self._route_path = shape(feature['geometry'])
+        self._route_path = shape(geometry)
+        longitude, latitude = coordinates[0]
+        # The local projection keeps stop spacing in meters without assuming
+        # the route is in the continental United States.
+        projected = pyproj.CRS.from_proj4(
+            f'+proj=aeqd +lat_0={latitude} +lon_0={longitude} +datum=WGS84 +units=m')
 
         # Generate reference geometry data, note (and this is confusing) but
         # chunks is in meter projection and all_pts is in web mercator
@@ -394,10 +252,11 @@ class SyntheticTransitLine(abc.ABC):
             route_shape=self._route_path,
             custom_stops=custom_stops,
             stop_distance_distribution=stop_distance,
+            to_proj=projected,
             existing_graph_nodes=existing_graph_nodes)
 
         # Generate stops from each chunk and assign each a unique id
-        all_pts = generate_stop_points(chunks)
+        all_pts = generate_stop_points(chunks, from_proj=projected)
         stop_ids = generate_stop_ids(len(all_pts))
 
         # Produce key graph components
@@ -459,7 +318,10 @@ class SyntheticTransitNetwork(abc.ABC):
             feature_collection: Dict[str, Any],
             wait_time_cost_method: Any,
             existing_graph_nodes: Optional[pd.DataFrame]=None):
-        # Initialize an empty list
+        if (not isinstance(feature_collection, dict)
+                or feature_collection.get('type') != 'FeatureCollection'
+                or not isinstance(feature_collection.get('features'), list)):
+            raise ValueError('Synthetic input must be a GeoJSON FeatureCollection.')
         self._lines = []
 
         # For each Feature in the FeatureCollection group; add an additional

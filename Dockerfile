@@ -1,13 +1,6 @@
-FROM kuanb/peartree
-
-RUN mkdir /code && \
-	pip install --upgrade pip && \
-    pip install numpy==1.18.4 scipy==1.4.1
+FROM python:3.13-slim
 
 WORKDIR /code
-
-COPY requirements_dev.txt /code/
-RUN pip install -r requirements_dev.txt
-
-COPY requirements.txt /code/
-RUN pip install -r requirements.txt
+COPY pyproject.toml README.rst LICENSE ./
+COPY peartree ./peartree
+RUN python -m pip install --no-cache-dir '.[notebooks,plot]'

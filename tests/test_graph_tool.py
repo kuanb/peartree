@@ -1,6 +1,7 @@
 import json
 import os
 
+import pytest
 from peartree.graph_tool import _import_graph_tool, nx_to_gt
 from peartree.paths import load_synthetic_network_as_graph
 from peartree.utilities import config
@@ -15,6 +16,7 @@ def fixture(filename):
 
 
 def test_conversion_to_graph_tool():
+    pytest.importorskip('graph_tool')
     # To be quick, load in the synthetic graph geojson
     geojson_path = fixture('synthetic_san_bruno.geojson')
     with open(geojson_path, 'r') as gjf:

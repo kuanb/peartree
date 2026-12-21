@@ -2,8 +2,6 @@ import datetime as dt
 import logging as lg
 import os
 import unicodedata
-import zipfile
-from tempfile import TemporaryDirectory
 
 import geopandas as gpd
 import networkx as nx
@@ -11,6 +9,8 @@ import pandas as pd
 from shapely.geometry import Point
 
 from . import settings
+from .archive import graph_from_zip as graph_from_zip
+from .archive import save_graph_to_zip as save_graph_to_zip
 
 
 def get_logger(level=None,
@@ -124,11 +124,7 @@ def generate_nodes_df_from_graph(G: nx.MultiDiGraph) -> pd.DataFrame:
             'y': node['y']})
 
     # Roll up node rows into a DataFrame
-    nodes_df = pd.DataFrame(nodes_rows)
-
-    # Make sure that the column order is consistent
-    nodes_df = nodes_df[['id', 'boarding_cost', 'modes', 'x', 'y']]
-    return nodes_df
+    return pd.DataFrame(nodes_rows, columns=['id', 'boarding_cost', 'modes', 'x', 'y'])
 
 
 def generate_nodes_gdf_from_graph(
@@ -140,7 +136,7 @@ def generate_nodes_gdf_from_graph(
     xys_zipped = zip(temp_df['x'], temp_df['y'])
     points_as_sh = [Point(x, y) for x, y in xys_zipped]
     temp_gdf = gpd.GeoDataFrame(temp_df, geometry=points_as_sh)
-    temp_gdf.crs = {'init': 'epsg:4326'}
+    temp_gdf.crs = G.graph.get('crs', 'EPSG:4326')
 
     if to_epsg_crs is not None:
         temp_gdf = temp_gdf.to_crs(epsg=to_epsg_crs)
@@ -164,58 +160,3 @@ def generate_edges_df_from_graph(G: nx.MultiDiGraph) -> pd.DataFrame:
     # Make sure that the column order is consistent
     edges_df = edges_df[['from', 'to', 'length', 'mode']]
     return edges_df
-
-
-def save_graph_to_zip(G: nx.MultiDiGraph, path: str='peartree_graph.zip'):
-    # Create a temporary workspace to save csvs to
-    with TemporaryDirectory() as dirpath:
-        # Save that DataFrame to a csv
-        nodes_df = generate_nodes_df_from_graph(G)
-        nodes_fpath = '{}/nodes.csv'.format(dirpath)
-        nodes_df.to_csv(nodes_fpath)
-
-        # Save that DataFrame to a csv
-        edges_df = generate_edges_df_from_graph(G)
-        edges_fpath = '{}/edges.csv'.format(dirpath)
-        edges_df.to_csv(edges_fpath)
-
-        # Produce an output location handler
-        zipf = zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED)
-
-        # Write all components of temp dir to that handler
-        for fpath, fname in [(nodes_fpath, 'nodes.csv'),
-                             (edges_fpath, 'edges.csv')]:
-            zipf.write(fpath, fname)
-
-        # Can now close handler
-        zipf.close()
-
-
-def graph_from_zip(path_to_zip_file: str) -> nx.MultiDiGraph:
-    with TemporaryDirectory() as dirpath:
-        zip_ref = zipfile.ZipFile(path_to_zip_file, 'r')
-        zip_ref.extractall(dirpath)
-        zip_ref.close()
-
-        nodes_df = pd.read_csv('{}/nodes.csv'.format(dirpath))
-        edges_df = pd.read_csv('{}/edges.csv'.format(dirpath))
-
-    # Create an empty MDG
-    G_from_zip = nx.MultiDiGraph()
-
-    # First, work through the nodes and add them all
-    for i, node in nodes_df.iterrows():
-        G_from_zip.add_node(node['id'],
-                            boarding_cost=node['boarding_cost'],
-                            modes=node['modes'],
-                            x=node['x'],
-                            y=node['y'])
-
-    # Second, work through the edges dataframe
-    for i, edge in edges_df.iterrows():
-        G_from_zip.add_edge(edge['from'],
-                            edge['to'],
-                            length=edge['length'],
-                            mode=edge['mode'])
-
-    return G_from_zip

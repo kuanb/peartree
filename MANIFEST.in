@@ -1,0 +1,4 @@
+include CONTRIBUTING.rst
+include HISTORY.rst
+graft tests/fixtures
+global-exclude *.py[cod]

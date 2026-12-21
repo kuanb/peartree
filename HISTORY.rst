@@ -40,3 +40,22 @@ History
 ------------------
 
 * PyPI initial release
+1.0.0 (in development)
+----------------------
+
+* Support Python 3.11 through 3.13 and use Partridge 1.1.2 or later.
+* Select the earliest busiest date by default. Pass `service_date` to
+  `get_representative_feed` to choose a specific operating date.
+* The analysis window is half-open, `[start_time, end_time)`, measured in
+  GTFS service-day seconds. Ride segments that overlap the window retain
+  their full adjacent-stop travel time. Zero-duration observations count at
+  their timestamp. Negative observations are skipped with a warning.
+* Waiting estimates use departures in the window where ordinary boarding is
+  allowed. Zero or one distinct departure uses the fallback boarding cost.
+  With two or more departures, the default averages the wait over uniform
+  arrival times in the window, treating the closing boundary as a virtual
+  departure. Direction estimates are averaged per route, then across routes
+  with available estimates at the stop.
+* Interpolation fills missing interior events between time anchors in stop
+  sequence order. Missing end anchors stay missing and do not create edges
+  that skip intervening stops.

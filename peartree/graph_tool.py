@@ -1,40 +1,21 @@
-import os
-import sys
 from typing import Any, Tuple
 
 import networkx as nx
 
 
+class GraphToolNotImported(ImportError):
+    """graph-tool is unavailable in the active Python environment."""
+
+
 def _import_graph_tool():
-    # Naively assume everything is set up try and see if can just be imported
     try:
-        import graph_tool as gt
-        return gt
-    except ModuleNotFoundError:
-        pass
-
-    # Note: graph-tool installs to a specific directory, not what
-    #       is being used by Python as a default.
-
-    # If we fail to import it the first time, check to see if it
-    # has been downloaded in its default apt-get install directory
-    sys.path.append(os.environ['GRAPH_TOOL_DIR'])
-
-    # Now retry with the new system path appended
-    try:
-        import graph_tool as gt
-        return gt
-    except ModuleNotFoundError as e:
-        # If still fails, pass the exception through a custom error
+        import graph_tool
+    except ImportError as exc:
         raise GraphToolNotImported(
-            'graph-tool was not able to be imported: {}'.format(e))
-
-    return gt
-
-
-class GraphToolNotImported(Exception):
-    # Let's have a custom exception for when we read in GTFS files
-    pass
+            'Install graph-tool from conda-forge or your system package manager '
+            'and run Peartree in that Python environment.'
+        ) from exc
+    return graph_tool
 
 
 def get_prop_type(value: Any, key: Any=None) -> Tuple[str, Any, str]:
@@ -53,8 +34,7 @@ def get_prop_type(value: Any, key: Any=None) -> Tuple[str, Any, str]:
         tname = 'bool'
 
     elif isinstance(value, int):
-        tname = 'float'
-        value = float(value)
+        tname = 'int64_t'
 
     elif isinstance(value, float):
         tname = 'float'
@@ -63,7 +43,7 @@ def get_prop_type(value: Any, key: Any=None) -> Tuple[str, Any, str]:
         tname = 'string'
         value = value.decode()
 
-    elif isinstance(value, dict):
+    elif isinstance(value, (dict, list, tuple)):
         tname = 'object'
 
     else:
@@ -142,7 +122,10 @@ def nx_to_gt(nxG: nx.MultiDiGraph):
     # Also add the node id: in NetworkX a node can be any hashable type, but
     # in graph-tool node are defined as indices. So we capture any strings
     # in a special PropertyMap called 'id' -- modify as needed!
-    gtG.vertex_properties['id'] = gtG.new_vertex_property('string')
+    id_property = 'id'
+    while id_property in nprops:
+        id_property = 'nx_' + id_property
+    gtG.vertex_properties[id_property] = gtG.new_vertex_property('string')
 
     # Add the edge properties second
     eprops = set()  # cache keys to only add properties once
@@ -177,7 +160,7 @@ def nx_to_gt(nxG: nx.MultiDiGraph):
         vertices[node] = v
 
         # Set the vertex properties, not forgetting the id property
-        data['id'] = str(node)
+        gtG.vp[id_property][v] = str(node)
         for key, value in data.items():
             tname, value, key = get_prop_type(value, key)
             gtG.vp[key][v] = value  # vp is short for vertex_properties
@@ -190,6 +173,7 @@ def nx_to_gt(nxG: nx.MultiDiGraph):
 
         # Add the edge properties
         for key, value in data.items():
+            _, value, key = get_prop_type(value, key)
             gtG.ep[key][e] = value  # ep is short for edge_properties
 
     # Done, finally!
