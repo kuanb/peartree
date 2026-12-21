@@ -53,6 +53,23 @@ The AC Transit 1.0 checksum is
 `1157b1e8e17be343d2c622b69209872da139b1efc1f2f1af345cacf7fbbd692c`.
 Checksums cover graph attributes and numerical values. Changes to edge
 semantics, stop identity fields, or distance precision can change them.
+On the pinned AC Transit feed, the corrected baseline and 1.0 selected
+identical services, trip IDs, graph stops and edge pairs. Transit costs
+matched exactly. The largest wait difference was below 10⁻¹² seconds,
+and the largest walk difference was 0.00056 seconds after the distance
+formula was updated.
+
+The radius index and direct distance scan returned identical rounded
+metrics on seeded Bay Area points, with a 50-meter cutoff.
+
+| Stops | Direct scan | Index construction and queries | Direct / indexed peak RSS |
+| ---: | ---: | ---: | ---: |
+| 100 | 0.095 s | 0.006 s | 100 / 101 MiB |
+| 1,000 | 1.050 s | 0.028 s | 100 / 102 MiB |
+| 5,000 | 7.396 s | 0.130 s | 105 / 107 MiB |
+
+Run `python -m performance.benchmark_walk 5000 direct` and repeat with
+`index` to measure each method in its own process.
 
 ## Worker comparison
 
@@ -78,6 +95,9 @@ Serial costing sampled 344 MiB on macOS and 296 MiB inside the Linux
 container. Four spawned workers reached 821 MiB and 770 MiB respectively.
 Removing interpolation did not change the relative ranking. These results
 favor grouped serial processing for the default workload.
+Process ID tracing in the old pool confirmed that the interpolation and
+costing bodies ran in manager processes separate from the pool workers
+dispatching requests.
 
 ## Timetable queries
 

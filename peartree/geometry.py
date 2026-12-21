@@ -1,6 +1,7 @@
 """Optional WGS84 route geometry kept separately from graph travel costs."""
 
 import re
+from warnings import warn
 
 import numpy as np
 import pandas as pd
@@ -49,7 +50,11 @@ def route_patterns(feed, name, start, end):
     stops = feed.stops.set_index('stop_id')
     shapes = {}
     if 'shape_id' in known_trips and known_trips.shape_id.notna().any():
-        table = feed.shapes
+        try:
+            table = feed.shapes
+        except (ValueError, TypeError) as exc:
+            warn(f'Could not read shapes.txt. Using stop-to-stop geometry: {exc}', stacklevel=2)
+            table = pd.DataFrame()
         required = {'shape_id', 'shape_pt_lon', 'shape_pt_lat', 'shape_pt_sequence'}
         if not table.empty and required <= set(table):
             for shape_id, points in table.sort_values('shape_pt_sequence').groupby('shape_id'):

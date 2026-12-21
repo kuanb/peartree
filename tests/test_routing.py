@@ -191,3 +191,19 @@ def test_equal_arrival_prefers_less_walking_within_round():
     timetable = build_timetable(feed_for(trips), footpaths=[('A', 'B', 10)])
     journey, = route(timetable, 'A', 'C', 0, max_transfers=0, max_walk_seconds=10)
     assert journey.arrival == 50 and journey.walking_seconds == 0
+
+
+def test_street_footpaths_preserve_direction_and_meter_costs():
+    import networkx as nx
+
+    from peartree.routing import footpaths_from_street_graph
+
+    streets = nx.MultiDiGraph()
+    streets.add_edge('x', 'y', length=125.0, key=7)
+    streets.add_edge('x', 'y', length=250.0, key=9)
+    streets.add_edge('y', 'z', length=250.0)
+    stops = {'A': 'x', 'B': 'z'}
+    assert footpaths_from_street_graph(streets, stops, max_walk_seconds=300) == (('A', 'B', 300),)
+    assert not footpaths_from_street_graph(streets, stops, max_walk_seconds=299)
+    with pytest.raises(ValueError, match='positive'):
+        footpaths_from_street_graph(streets, stops, max_walk_seconds=300, walk_speed_kmph=0)

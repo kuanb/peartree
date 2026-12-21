@@ -327,3 +327,29 @@ def test_feeds_with_no_direction_id():
 
         # Also check type of the modes list
         assert type(node['modes']) == list
+
+
+def test_synthetic_projected_spacing_and_short_route_dateline():
+    from shapely.geometry import LineString
+
+    from peartree.synthetic import generate_meter_projected_chunks
+
+    chunks = generate_meter_projected_chunks(LineString([(0, 0), (1000, 0)]),
+                                            stop_distance_distribution=250,
+                                            from_proj='EPSG:3857', to_proj='EPSG:3857')
+    assert [part.length for part in chunks] == [250] * 4
+    props = {'stop_distance_distribution': 100000, 'average_speed': 36, 'mode': '3'}
+    feature = {
+        'type': 'Feature',
+        'geometry': {'type': 'LineString', 'coordinates': [[179.9, 0], [-179.9, 0]]},
+        'properties': props,
+    }
+    source = {'type': 'FeatureCollection', 'features': [feature]}
+    graph = load_synthetic_network_as_graph(source, wait_time_cost_method=lambda _: 75)
+    assert graph.number_of_nodes() == 2 and graph.number_of_edges() == 1
+    edge, = list(graph.edges(data=True))
+    assert edge[2]['length'] == pytest.approx(2226.39, abs=0.1)
+    assert {attrs['boarding_cost'] for _, attrs in graph.nodes(data=True)} == {75.0}
+    props['bidirectional'] = 'false'
+    with pytest.raises(ValueError, match='Boolean'):
+        load_synthetic_network_as_graph(source)

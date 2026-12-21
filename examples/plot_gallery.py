@@ -30,14 +30,24 @@ def main():
     street.add_edges_from([('west', 'center'), ('center', 'east'), ('center', 'south')])
     # The supplied street directions are retained by the input graph.
     assert not nx.has_path(street, 'east', 'west')
-    fig, axes = plt.subplots(1, 2, figsize=(10, 5), layout='constrained')
+    fig, axes = plt.subplots(1, 2, figsize=(9, 5), layout='constrained')
     pt.generate_plot(graph, ax=axes[0], style='graph', walk_graph=street)
     pt.generate_plot(graph, ax=axes[1], style='route', walk_graph=street, show_nodes=False)
-    limits = (-122.42, -122.36), (37.65, 37.79)
+    limits = (-122.48, -121.51), (36.95, 37.84)
+    cities = [
+        (-122.394, 37.777, 'San Francisco', 'left'),
+        (-121.902, 37.329, 'San José', 'left'),
+        (-121.568, 37.004, 'Gilroy', 'right'),
+    ]
     for ax, title in zip(axes, ('Straight graph edges', 'GTFS route alignments')):
         ax.set_xlim(limits[0])
         ax.set_ylim(limits[1])
-        ax.set_title(title)
+        ax.set_title(title, fontsize=13, color='#1d303b')
+        for longitude, latitude, label, alignment in cities:
+            offset = 6 if alignment == 'left' else -6
+            ax.annotate(label, (longitude, latitude), xytext=(offset, 4),
+                        textcoords='offset points', ha=alignment, fontsize=8,
+                        color='#344752')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(args.output, dpi=150)
 

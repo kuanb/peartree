@@ -47,3 +47,8 @@ Trip times and requested departure times are absolute seconds within the
 GTFS service day, including times beyond midnight. A zero-leg journey is
 returned for a request from a stop to itself. An empty result means no
 journey met the limits. Invalid inputs raise an error.
+
+Use `footpaths_from_street_graph` to convert directed pedestrian paths in a
+NetworkX or OSMnx graph to timetable footpaths. Edge lengths are in meters.
+Pass a mapping from GTFS stop IDs to street node IDs and a walk speed in
+km/h. See the offline [one-way walk example](https://github.com/kuanb/peartree/blob/master/examples/walk_network.py).

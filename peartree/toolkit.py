@@ -406,7 +406,7 @@ def simplify_graph(G_orig: nx.MultiDiGraph) -> nx.MultiDiGraph:
         incoming = list(graph.in_edges(node, data=True))
         outgoing = list(graph.out_edges(node, data=True))
         neighbors = set(graph.predecessors(node)) | set(graph.successors(node))
-        modes = {edge.get('mode') for _, _, edge in incoming + outgoing}
+        modes = {(edge.get('mode'), bool(edge.get('transfer'))) for _, _, edge in incoming + outgoing}
         simple = (
             len(incoming) == len(outgoing) == 1
             or (len(incoming) == len(outgoing) == 2
@@ -432,6 +432,8 @@ def simplify_graph(G_orig: nx.MultiDiGraph) -> nx.MultiDiGraph:
                 continue
             edges = [next(iter(graph[u][v].values())) for u, v in zip(path, path[1:])]
             data = {'length': sum(edge['length'] for edge in edges), 'mode': edges[0].get('mode')}
+            if edges[0].get('transfer'):
+                data['transfer'] = True
             if all('x' in graph.nodes[n] and 'y' in graph.nodes[n] for n in path):
                 data['geometry'] = LineString([(graph.nodes[n]['x'], graph.nodes[n]['y'])
                                                for n in path])
