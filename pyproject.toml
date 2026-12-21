@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "peartree"
+dynamic = ["version"]
+description = "Convert GTFS schedules to representative directed graphs."
+readme = "README.rst"
+requires-python = ">=3.11,<3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Kuan Butts", email = "kuanbutts@gmail.com"}]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+    "geopandas>=1.0.0",
+    "networkx>=3.2.1",
+    "numpy>=1.26.4",
+    "pandas>=2.2.3",
+    "partridge>=1.1.2,<1.2",
+    "pyproj>=3.6.1",
+    "shapely>=2.0.4",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.8.4"]
+osm = ["osmnx>=2.0.0"]
+docs = ["matplotlib>=3.8.4", "mkdocs>=1.6"]
+test = ["pytest>=8.3", "ruff>=0.11"]
+benchmark = ["psutil>=6"]
+notebooks = ["notebook>=7"]
+
+[project.urls]
+Repository = "https://github.com/kuanb/peartree"
+Issues = "https://github.com/kuanb/peartree/issues"
+
+[dependency-groups]
+lint = ["pre-commit>=4.0", "ruff>=0.11"]
+
+[tool.setuptools.dynamic]
+version = {attr = "peartree.__version__.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["peartree", "peartree.*"]
+namespaces = false
+
+[tool.ruff.lint]
+select = ["E9", "F"]

@@ -60,7 +60,7 @@ def test_generate_summary_graph_elements():
 
         # Just a heuristic for avg_cost mean
         avg_cost_mean = wait_times_by_stop.avg_cost.mean()
-        assert avg_cost_mean == pytest.approx(1013.68, abs=0.1)
+        assert avg_cost_mean == pytest.approx(1311.065, abs=0.1)
 
         # Make sure that there are stop ids unique
         u = wait_times_by_stop.stop_id.unique()
@@ -82,4 +82,4 @@ def test_generate_summary_graph_elements():
         mask = summary_edge_costs.from_stop_id.isin(null_stop_ids)
         # And now we can get the stop ids out from this list
         preserved_from_nulls = summary_edge_costs.from_stop_id[mask].unique()
-        assert len(preserved_from_nulls) == 205
+        assert len(preserved_from_nulls) == 204

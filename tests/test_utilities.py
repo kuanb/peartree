@@ -67,3 +67,43 @@ def test_save_and_read_zip():
     for from_id, to_id, edge in G2.edges(data=True):
         for key in ['length', 'mode']:
             assert key in edge.keys()
+
+
+def test_archive_preserves_typed_ids_keys_and_metadata(tmp_path):
+    import networkx as nx
+    from shapely.geometry import LineString
+
+    graph = nx.MultiDiGraph(name='typed', crs='EPSG:3857')
+    graph.add_node('001', modes=['3', 'walk'], boarding_cost=30.0)
+    graph.add_node(1, modes=[], boarding_cost=0.0)
+    graph.add_edge('001', 1, key=5, length=60.0, mode='transit')
+    graph.add_edge('001', 1, key='05', length=30, geometry=LineString([(0, 0), (1, 1)]))
+    graph.graph['stop_mapping'] = {'001': 1, 1: 1}
+    path = tmp_path / 'typed.zip'
+    save_graph_to_zip(graph, path)
+    result = graph_from_zip(path)
+    assert result.graph == graph.graph
+    assert dict(result.nodes(data=True)) == dict(graph.nodes(data=True))
+    assert result.edges['001', 1, '05'] == graph.edges['001', 1, '05']
+    assert type(result.edges['001', 1, '05']['length']) is int
+    assert type(result.edges['001', 1, 5]['length']) is float
+
+
+def test_empty_legacy_and_corrupt_archives(tmp_path):
+    from zipfile import ZipFile
+
+    import networkx as nx
+    import pytest
+
+    path = tmp_path / 'empty.zip'
+    save_graph_to_zip(nx.MultiDiGraph(name='empty'), path)
+    assert graph_from_zip(path).name == 'empty'
+    with ZipFile(path, 'w') as file:
+        file.writestr('nodes.csv', "id,x,y,boarding_cost,modes\n001,1,2,3,['3']\n")
+        file.writestr('edges.csv', 'from,to,length,mode\n001,001,0,transit\n')
+    assert graph_from_zip(path).nodes['001']['modes'] == ['3']
+    for invalid in ('[]', '{"version":9}', '{"version":1}', '{"version":1,"graph":NaN}'):
+        with ZipFile(path, 'w') as file:
+            file.writestr('graph.json', invalid)
+        with pytest.raises(ValueError, match='Invalid Peartree graph archive'):
+            graph_from_zip(path)

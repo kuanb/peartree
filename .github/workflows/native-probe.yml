@@ -1,0 +1,32 @@
+name: Native scan probe
+
+on:
+  pull_request:
+    paths:
+      - 'performance/native_probe/**'
+      - 'peartree/routing/**'
+      - '.github/workflows/native-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: rustup toolchain install 1.86.0 --profile minimal
+      - run: python -m pip install 'maturin>=1.8,<2' .
+      - run: maturin build --locked --release --manifest-path performance/native_probe/Cargo.toml --out /tmp/probe
+        env:
+          RUSTUP_TOOLCHAIN: '1.86.0'
+      - run: python -m pip install /tmp/probe/*.whl
+      - run: python -m performance.native_probe.compare tests/fixtures/tiny_gtfs.zip 001 24900

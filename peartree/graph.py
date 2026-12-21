@@ -1,9 +1,11 @@
 from typing import Any, Dict, List, Tuple, Union
 
 import networkx as nx
+import numpy as np
 import pandas as pd
 import partridge as ptg
-from fiona import crs
+from pyproj import CRS, Transformer
+from shapely import STRtree, box, points
 
 from .settings import WGS84
 from .summarizer import (generate_edge_and_wait_values,
@@ -11,15 +13,14 @@ from .summarizer import (generate_edge_and_wait_values,
                          generate_summary_wait_times,
                          get_modes_at_stops)
 from .synthetic import SyntheticTransitNetwork
-from .toolkit import generate_graph_node_dataframe, get_nearest_nodes
+from .toolkit import generate_graph_node_dataframe, great_circle_vec
 
 
 class InsufficientSummaryResults(Exception):
     pass
 
 
-def generate_empty_md_graph(name: str,
-                            init_crs: Dict=crs.from_epsg(WGS84)):
+def generate_empty_md_graph(name: str, init_crs=None):
     """
     Generates an empty multi-directed graph.
 
@@ -36,6 +37,8 @@ def generate_empty_md_graph(name: str,
     G : nx.MultiDiGraph
         The muti-directed graph
     """
+    if init_crs is None:
+        init_crs = f'EPSG:{WGS84}'
     return nx.MultiDiGraph(name=name, crs=init_crs)
 
 
@@ -160,48 +163,44 @@ def generate_cross_feed_edges(G: nx.MultiDiGraph,
         Dataframe holding all edges between existing nodes that were added, \
         with the attributes: from stop id, to stop id, and distance (in meters)
     """
-    # Terminate this process early if the graph is empty
-    if (G.number_of_nodes() == 0):
-        return pd.DataFrame({'stop_id': [],
-                             'to_nodes': [],
-                             'edge_costs': []})
+    columns = ['stop_id', 'to_node', 'distance']
+    if G.number_of_nodes() == 0 or not connection_threshold:
+        return pd.DataFrame(columns=columns)
 
-    # First, we need a DataFrame representation of the nodes in the graph
-    node_df = generate_graph_node_dataframe(G)
+    nodes = generate_graph_node_dataframe(G)
+    nodes = nodes[~nodes.index.isin(exempt_nodes)]
+    projection = Transformer.from_crs(G.graph.get('crs', WGS84), WGS84, always_xy=True)
+    longitude, latitude = projection.transform(nodes.x.to_numpy(), nodes.y.to_numpy())
+    candidate_x, candidate_y = _unit_circle_xy(longitude, latitude)
+    index = STRtree(points(candidate_x, candidate_y))
+    radius = 2 * np.sin(min(connection_threshold / 6371009.0, np.pi) / 2) + 1e-14
+    rows = []
+    for stop in stops_df.itertuples(index=False):
+        sid = str(stop.stop_id)
+        full_id = nameify_stop_id(name, sid)
+        x, y = _unit_circle_xy(stop.stop_lon, stop.stop_lat)
+        candidates = np.sort(index.query(box(x - radius, y - radius, x + radius, y + radius)))
+        distances = great_circle_vec(stop.stop_lat, stop.stop_lon,
+                                     latitude[candidates], longitude[candidates])
+        for pos, distance in zip(candidates, distances):
+            to_node = nodes.index[pos]
+            if to_node != full_id and distance < connection_threshold:
+                rows.append((sid, to_node, float(distance)))
+    return pd.DataFrame(rows, columns=columns)
 
-    # Remove all nodes that are part of the new additions to the graph
-    if len(exempt_nodes) > 0:
-        node_df = node_df[~node_df.index.isin(exempt_nodes)]
 
-    stop_ids = []
-    to_nodes = []
-    edge_costs = []
+def _unit_circle_xy(longitude, latitude):
+    """Project unit-sphere coordinates for a conservative 2D candidate query."""
+    longitude, latitude = np.deg2rad(longitude), np.deg2rad(latitude)
+    scale = np.cos(latitude)
+    return scale * np.cos(longitude), scale * np.sin(longitude)
 
-    # TODO: Repeating this in populate_graph as well, there may
-    #       be a way to condense these two steps well
-    for i, row in stops_df.iterrows():
-        sid = str(row.stop_id)
-        full_sid = nameify_stop_id(name, sid)
 
-        # Ensure that each value is typed correctly prior to being
-        # fed into the nearest node method
-        lat = float(row.stop_lat)
-        lon = float(row.stop_lon)
-        point = (lat, lon)
-        nearest_nodes = get_nearest_nodes(node_df,
-                                          point,
-                                          connection_threshold,
-                                          exempt_id=full_sid)
-
-        # Iterate through series results and add to output
-        for node_id, dist_val in nearest_nodes.iteritems():
-            stop_ids.append(sid)
-            to_nodes.append(node_id)
-            edge_costs.append(dist_val)
-
-    return pd.DataFrame({'stop_id': stop_ids,
-                         'to_node': to_nodes,
-                         'distance': edge_costs})
+def _validate_walk_options(threshold, speed):
+    if not np.isfinite(threshold) or threshold < 0:
+        raise ValueError('connection_threshold must be finite and nonnegative.')
+    if not np.isfinite(speed) or speed <= 0:
+        raise ValueError('walk_speed_kmph must be finite and positive.')
 
 
 def _verify_outputs(all_edge_costs: pd.DataFrame,
@@ -238,32 +237,24 @@ def _merge_stop_waits_and_attributes(wait_times_by_stop: pd.DataFrame,
     wt_sub = wait_times_by_stop[['avg_cost', 'modes', 'stop_id']]
     fs_sub = feed_stops[['stop_lat', 'stop_lon', 'stop_id']]
     mdf = pd.merge(wt_sub, fs_sub, on='stop_id', how='left')
-    return mdf[~mdf.isnull()]
+    return mdf
 
 
 def _add_cross_feed_edges(G: nx.MultiDiGraph,
                           sid_lookup: Dict[str, str],
                           cross_feed_edges: pd.DataFrame,
                           walk_speed_kmph: float) -> nx.MultiDiGraph:
-    # Add the cross feed edge connectors to the graph to
-    # capture transfer points
-    for i, row in cross_feed_edges.iterrows():
-        # Extract the row column values as discrete variables
-        sid = row.stop_id
-        to = row.to_node
-        d = row.distance
-
-        # Use the lookup table to get converted stop id name
-        full_sid = sid_lookup[sid]
-
-        # Convert to km/hour
-        kmph = (d / 1000) / walk_speed_kmph
-
-        # Convert to seconds
-        in_seconds = kmph * 60 * 60
-
-        # And then add it to the graph
-        G.add_edge(full_sid, to, length=in_seconds, mode='walk')
+    for row in cross_feed_edges.itertuples(index=False):
+        source, target = sid_lookup[row.stop_id], row.to_node
+        if source not in G or target not in G:
+            raise ValueError('Walk connector references a missing graph node.')
+        if source == target:
+            continue
+        seconds = row.distance * 3.6 / walk_speed_kmph
+        for u, v in ((source, target), (target, source)):
+            existing = G.get_edge_data(u, v, default={}).values()
+            if not any(edge.get('transfer') for edge in existing):
+                G.add_edge(u, v, length=seconds, mode='walk', transfer=True)
 
 
 def _add_nodes_and_edges(G: nx.MultiDiGraph,
@@ -271,33 +262,25 @@ def _add_nodes_and_edges(G: nx.MultiDiGraph,
                          stops_df: pd.DataFrame,
                          summary_edge_costs: pd.DataFrame,
                          bidirectional: bool=False) -> Dict[str, str]:
-    # As we convert stop ids to actual nodes, let's keep track of those names
-    # here so that we can reference them when we add connector edges across
-    # the various feeds loaded into the graph
-    sid_lookup = {}
-
-    for i, row in stops_df.iterrows():
+    sid_lookup = {str(sid): nameify_stop_id(name, sid) for sid in stops_df.stop_id}
+    if any(node in G for node in sid_lookup.values()):
+        raise ValueError(f'Feed name {name!r} would overwrite an existing stop ID.')
+    edge_rows = list(summary_edge_costs.itertuples(index=False))
+    for row in edge_rows:
+        if str(row.from_stop_id) not in sid_lookup or str(row.to_stop_id) not in sid_lookup:
+            raise ValueError('Transit edge references a stop absent from the feed nodes.')
+    g_crs = CRS.from_user_input(G.graph.get('crs', WGS84))
+    projection = Transformer.from_crs(WGS84, g_crs, always_xy=True)
+    xs, ys = projection.transform(stops_df.stop_lon.to_numpy(), stops_df.stop_lat.to_numpy())
+    for row, x, y in zip(stops_df.itertuples(index=False), xs, ys):
         sid = str(row.stop_id)
-        full_sid = nameify_stop_id(name, sid)
-
-        # Add to the lookup crosswalk dictionary
-        sid_lookup[sid] = full_sid
-        G.add_node(full_sid,
-                   boarding_cost=row.avg_cost,
-                   modes=row.modes,
-                   y=row.stop_lat,
-                   x=row.stop_lon)
-
-    for i, row in summary_edge_costs.iterrows():
-        sid_fr = nameify_stop_id(name, row.from_stop_id)
-        sid_to = nameify_stop_id(name, row.to_stop_id)
-        G.add_edge(sid_fr, sid_to, length=row.edge_cost, mode='transit')
-
-        # If want to add both directions in this step, we can
-        # by reversing the to/from node order on edge
-        if bidirectional:
-            G.add_edge(sid_to, sid_fr, length=row.edge_cost, mode='transit')
-
+        G.add_node(sid_lookup[sid], boarding_cost=float(row.avg_cost), modes=row.modes,
+                   x=float(x), y=float(y), feed=name, stop_id=sid)
+    for row in edge_rows:
+        source, target = sid_lookup[str(row.from_stop_id)], sid_lookup[str(row.to_stop_id)]
+        G.add_edge(source, target, length=float(row.edge_cost), mode='transit')
+        if bidirectional and source != target:
+            G.add_edge(target, source, length=float(row.edge_cost), mode='transit')
     return sid_lookup
 
 
@@ -342,6 +325,7 @@ def populate_graph(G: nx.MultiDiGraph,
     G : nx.MultiDiGraph
         The muti-directed graph
     """
+    _validate_walk_options(connection_threshold, walk_speed_kmph)
     wait_times_and_modes = _add_modes_to_wait_times(feed, wait_times_by_stop)
 
     # Generate a merge of the wait time data and the feed stops data that will
@@ -409,8 +393,9 @@ def make_synthetic_system_network(
     """
     # Same as populate_graph, we use this dict to monitor the stop ids
     # that are created
+    _validate_walk_options(connection_threshold, walk_speed_kmph)
     sid_lookup = {}
-    all_nodes = None
+    node_frames = []
 
     # Now, iterate through each line, extracting a single SyntheticTransitLine
     for line in synthetic_network.lines:
@@ -421,18 +406,12 @@ def make_synthetic_system_network(
         sid_lookup_sub = _add_nodes_and_edges(
             G, name, nodes, edges, line.bidirectional)
 
-        # Update the parent sid with new values
-        for key, val in sid_lookup_sub.items():
-            sid_lookup[key] = val
+        sid_lookup.update(sid_lookup_sub)
+        node_frames.append(nodes)
 
-        # TODO: Appending pandas DataFrames is a costly operation
-        #       so identify what is needed from this DataFrame and extract
-        #       those values instead
-        # Then add to the running tally of nodes
-        if all_nodes is None:
-            all_nodes = nodes.copy()
-        else:
-            all_nodes = all_nodes.append(nodes)
+    if not node_frames:
+        return G
+    all_nodes = pd.concat(node_frames, ignore_index=True)
 
     # Default to exempt new edges created, unless imputing internal
     # walk transfers is requested as well

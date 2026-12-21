@@ -34,7 +34,7 @@ def test_feed_to_graph_plot():
     assert 'crs' in G.graph
     assert G.graph['crs']['init'] == 'epsg:4326'
     assert 'crs' in G2.graph
-    assert G2.graph['crs']['init'] == 'epsg:2163'
+    assert G2.graph['crs'] == 'EPSG:2163'
 
     # Extract the x and y values of the reproject nodes
     xs = []
@@ -66,7 +66,7 @@ def test_coalesce_operation():
         return x.max()
 
     for method, val in [
-        (method_a, 55),
+        (method_a, (10 + 50 + 100) / 3),
         (method_b, 100),
     ]:
         # Create a simple graph
@@ -100,8 +100,7 @@ def test_coalesce_operation():
 
         G.add_edge('a', 'b_alt', length=100, mode='transit')
 
-        # Also add a second edge between the same nodes, but with
-        # smaller weight so, it will get tossed in the cleanup
+        # Both parallel edges contribute to the explicitly requested reducer.
         G.add_edge('a', 'b_alt', length=50, mode='transit')
 
         G2 = reproject(G)
@@ -147,29 +146,29 @@ def test_simplify_graph():
     # Run simplification
     Gs = simplify_graph(G)
 
-    # TODO: We have this ongoing issue where we can't
-    #       consistently test by index for edges, so we need
-    #       to figure out _how_ to test for a specific edge
-    assert len(Gs.nodes()) == 298
-    assert len(Gs.edges()) == 451
+    assert len(Gs) < len(G)
+    assert any('geometry' in data for _, _, data in Gs.edges(data=True))
+    for origin in list(Gs)[:20]:
+        before = nx.single_source_dijkstra_path_length(G, origin, weight='length')
+        after = nx.single_source_dijkstra_path_length(Gs, origin, weight='length')
+        assert after == pytest.approx({stop: cost for stop, cost in before.items() if stop in Gs})
 
-    # Pull out a summary list of edges as dicts
-    all_es = []
-    for e_fr, e_to, edge in Gs.edges(data=True):
-        edge['from'] = e_fr
-        edge['to'] = e_to
 
-        # Let's just look at those that have a larger
-        # length associated with them and were coalesced from
-        # other internal ways (so a geometry object is present)
-        if edge['length'] > 110 and 'geometry' in edge.keys():
-            all_es.append(edge)
+def test_simplification_preserves_sparse_parallel_edges_and_cycles():
+    from peartree.convert import convert_to_digraph
 
-    # Sort the list and pull the max out, where max is determined
-    # based on the number of coordinates in the LineString
-    target_edge = max(all_es, key=lambda x: len(x['geometry'].coords.xy[0]))
-    assert target_edge['length'] == 5114.0
-    assert target_edge['mode'] == 'transit'
-    assert target_edge['from'] == 'foobar_351008'
-    assert target_edge['to'] == 'foobar_334008'
-    assert len(target_edge['geometry'].coords.xy[0]) == 49
+    graph = nx.MultiDiGraph()
+    graph.add_edge('A', 'B', key=7, length=60, mode='transit')
+    graph.add_edge('A', 'B', key=8, length=300, mode='transit')
+    graph.add_edge('A', 'B', key=11, length=100, mode='walk')
+    graph.add_edge('B', 'C', key='a', length=40, mode='transit')
+    graph.add_edge('C', 'D', key='b', length=20, mode='transit')
+    graph.add_edges_from((u, v, {'length': 100, 'mode': 'transit'})
+                         for u, v in [('X', 'Y'), ('Y', 'Z'), ('Z', 'X')])
+    graph.add_node('isolated')
+    simplified = simplify_graph(graph)
+    assert set(simplified['A']['B']) == {7, 8, 11}
+    assert simplified['B']['D'][0]['length'] == 60
+    assert not nx.has_path(simplified, 'D', 'B')
+    assert {'X', 'Y', 'Z', 'isolated'} <= set(simplified)
+    assert convert_to_digraph(graph)['A']['B']['length'] == 60

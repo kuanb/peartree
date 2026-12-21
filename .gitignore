@@ -19,3 +19,6 @@ profile/
 coverage.xml
 .vscode/
 Pipfile
+site/
+docs/assets/gallery.png
+performance/native_probe/target/

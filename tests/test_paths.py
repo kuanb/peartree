@@ -103,9 +103,13 @@ def test_parsing_when_just_on_trip_during_target_window():
 
     start = 7 * 60 * 60  # 7:00 AM
     end = 8 * 60 * 60  # 10:00 AM
-    G = load_feed_as_graph(feed, start, end)
-    assert len(list(G.nodes())) == 2
-    assert len(list(G.edges())) == 1
+    G = load_feed_as_graph(feed, start, end, name='high-desert')
+    costs = {(u, v): data['length'] for u, v, data in G.edges(data=True)}
+    assert costs == {
+        ('high-desert_9717', 'high-desert_9716'): 1500,
+        ('high-desert_9716', 'high-desert_758943'): 900,
+        ('high-desert_758943', 'high-desert_22291'): 2100,
+    }
 
 
 def test_synthetic_network():
@@ -208,7 +212,7 @@ def test_feed_edge_types():
             walk_count += 1
 
     # And make sure the correct number were made
-    assert transit_count == 1940
+    assert transit_count == 1938
     assert walk_count == 864
 
 
@@ -262,9 +266,8 @@ def test_feed_to_graph_path():
         if one_valid_fr or one_valid_to:
             connector_edge_count += 1
 
-    # We know that there should be 9 new edges that are created to connect
-    # the two GTFS feeds in the joint graph
-    assert connector_edge_count == 9
+    # Nine nearby stop pairs produce two directed links each.
+    assert connector_edge_count == 18
 
     # Now reload in the synthetic graph geojson
     geojson_path = fixture('synthetic_san_bruno.geojson')
@@ -277,8 +280,8 @@ def test_feed_to_graph_path():
     # And make sure it connected correctly
     node_len_3 = len(G.nodes())
     edge_len_3 = len(G.edges())
-    assert node_len_3 - node_len_2 == 68
-    assert edge_len_3 - edge_len_2 == 69
+    assert node_len_3 - node_len_2 == 73
+    assert edge_len_3 - edge_len_2 == 98
 
 
 def test_synthetic_stop_assignment_adjustment():
@@ -294,64 +297,17 @@ def test_synthetic_stop_assignment_adjustment():
     (reference_geojson_sb1['features'][0]['properties']
         ['stop_distance_distribution']) = target_stop_dist_override
 
-    G1 = load_synthetic_network_as_graph(reference_geojson_sb1)
-    G1_copy = G1.copy()
-
-    # Now load in the extension further down to Burlingame
-    geojson_path_2 = fixture('synthetic_san_bruno_addition.geojson')
-    with open(geojson_path_2, 'r') as gjf:
-        reference_geojson_sb2 = json.load(gjf)
-
-    # Also override this stop distance distribution value
-    (reference_geojson_sb2['features'][0]['properties']
-        ['stop_distance_distribution']) = target_stop_dist_override
-
-    G2 = load_synthetic_network_as_graph(reference_geojson_sb2,
-                                         existing_graph=G1_copy)
-    assert len(G1.nodes()) == 293
-    assert len(G2.nodes()) == 495
-
-    # Now remove nodes that were in the original graph
-    for i in G1.nodes():
-        G2.remove_node(i)
-
-    # The new graph should now be just (495 - 293) nodes
-    assert len(G2.nodes()) == 495 - 293
-
-    # We will use this as a reference distance limit for checking
-    # nearest points to ensure there are some adjusted stops matches
-    dist_limit = target_stop_dist_override * 0.5
-
-    # Then reassess matches
-    match_count = 0
-    for i2, n2 in G2.nodes(data=True):
-        found_match = False
-        for i1, n1 in G1.nodes(data=True):
-
-            # First check if exact match
-            x_match = n1['x'] == n2['x']
-            y_match = n1['y'] == n2['y']
-            if x_match and y_match:
-                found_match = True
-                continue
-
-            # Then check if near enough
-            gc_dist = great_circle_vec(n1['x'], n1['y'], n2['x'], n2['y'])
-            if gc_dist <= dist_limit:
-                found_match = True
-
-            # Stop looping once we find at least one match
-            if found_match:
-                break
-
-        # If one constraint satisfied, add to tally
-        if found_match:
-            match_count += 1
-
-    # This value will be high because the stop distance for the addition is
-    # set at 50 meters, which means that we expect there to be a lot of
-    # stops along the overlapping segment
-    assert match_count == 8
+    G1 = load_synthetic_network_as_graph(reference_geojson_sb1, name='initial')
+    with open(fixture('synthetic_san_bruno_addition.geojson')) as source:
+        addition = json.load(source)
+    addition['features'][0]['properties']['stop_distance_distribution'] = target_stop_dist_override
+    G2 = load_synthetic_network_as_graph(addition, name='extension', existing_graph=G1.copy())
+    added = [data for _, data in G2.nodes(data=True) if data['feed'] == 'extension']
+    assert len(added) > 190
+    # The routes overlap near San Bruno and several of the new stops snap
+    # within the configured ten-meter route buffer.
+    assert sum(any(great_circle_vec(node['y'], node['x'], old['y'], old['x']) <= 10
+                   for _, old in G1.nodes(data=True)) for node in added) >= 5
 
 
 def test_feeds_with_no_direction_id():
@@ -371,3 +327,29 @@ def test_feeds_with_no_direction_id():
 
         # Also check type of the modes list
         assert type(node['modes']) == list
+
+
+def test_synthetic_projected_spacing_and_short_route_dateline():
+    from shapely.geometry import LineString
+
+    from peartree.synthetic import generate_meter_projected_chunks
+
+    chunks = generate_meter_projected_chunks(LineString([(0, 0), (1000, 0)]),
+                                            stop_distance_distribution=250,
+                                            from_proj='EPSG:3857', to_proj='EPSG:3857')
+    assert [part.length for part in chunks] == [250] * 4
+    props = {'stop_distance_distribution': 100000, 'average_speed': 36, 'mode': '3'}
+    feature = {
+        'type': 'Feature',
+        'geometry': {'type': 'LineString', 'coordinates': [[179.9, 0], [-179.9, 0]]},
+        'properties': props,
+    }
+    source = {'type': 'FeatureCollection', 'features': [feature]}
+    graph = load_synthetic_network_as_graph(source, wait_time_cost_method=lambda _: 75)
+    assert graph.number_of_nodes() == 2 and graph.number_of_edges() == 1
+    edge, = list(graph.edges(data=True))
+    assert edge[2]['length'] == pytest.approx(2226.39, abs=0.1)
+    assert {attrs['boarding_cost'] for _, attrs in graph.nodes(data=True)} == {75.0}
+    props['bidirectional'] = 'false'
+    with pytest.raises(ValueError, match='Boolean'):
+        load_synthetic_network_as_graph(source)

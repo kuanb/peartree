@@ -1,0 +1,16 @@
+site_name: Peartree
+site_description: Build representative transit graphs and route on GTFS schedules.
+site_url: https://kuanbutts.com/peartree/
+repo_url: https://github.com/kuanb/peartree
+repo_name: kuanb/peartree
+theme:
+  name: mkdocs
+  color_mode: auto
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Graphs and GTFS: graphs.md
+  - Timetable routing: routing.md
+  - Map gallery: gallery.md
+  - Benchmarks: benchmarks.md
+  - Migration: migration.md

@@ -8,11 +8,8 @@ peartree 🍐🌳
 .. image:: https://img.shields.io/pypi/v/peartree.svg
         :target: https://pypi.python.org/pypi/peartree
 
-.. image:: https://img.shields.io/travis/kuanb/peartree.svg?branch=master
-        :target: https://travis-ci.org/kuanb/peartree
-
-.. image:: https://codecov.io/gh/kuanb/peartree/branch/master/graph/badge.svg
-  :target: https://codecov.io/gh/kuanb/peartree
+.. image:: https://github.com/kuanb/peartree/actions/workflows/ci.yml/badge.svg
+        :target: https://github.com/kuanb/peartree/actions/workflows/ci.yml
 
 peartree is a library for converting `GTFS <https://developers.google.com/transit/gtfs/>`_ feed schedules into a representative directed network graph. The tool uses `Partridge <https://github.com/remix/partridge>`__ to convert the target operator schedule data into `Pandas <https://github.com/pandas-dev/pandas>`__ dataframes and then `NetworkX <https://networkx.github.io/>`_ to hold the manipulated schedule data as a directed multigraph.
 
@@ -23,9 +20,21 @@ Above, an example of multiple Bay Area transit operators being incrementally loa
 Installation
 ------------
 
+Peartree 1.0 supports Python 3.11 through 3.13.
+
 .. code:: console
 
-    pip install peartree
+    python -m pip install peartree
+    python -m pip install 'peartree[plot]'
+
+The plotting extra installs Matplotlib. Install the osm extra for OSMnx. In a source checkout,
+use ``python -m pip install -e '.[test,plot]'`` to install dependencies and
+test tools. This replaces the separate requirements files and
+``python setup.py`` commands used by 0.6.x. Add ``notebooks`` to the extras
+when using the examples with Jupyter.
+
+Read the `Peartree documentation <https://kuanbutts.com/peartree/>`_
+for graph and timetable examples and the 1.0 migration guide.
 
 Usage
 -----
