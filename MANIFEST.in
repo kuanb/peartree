@@ -1,5 +1,6 @@
 include CONTRIBUTING.rst
 include HISTORY.rst
+include performance/benchmark.py performance/regression.py
 graft tests/fixtures
 include examples/raptor_ac_transit.py
 include examples/walk_network.py

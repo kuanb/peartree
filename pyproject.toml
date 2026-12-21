@@ -40,6 +40,9 @@ notebooks = ["notebook>=7"]
 Repository = "https://github.com/kuanb/peartree"
 Issues = "https://github.com/kuanb/peartree/issues"
 
+[dependency-groups]
+lint = ["pre-commit>=4.0", "ruff>=0.11"]
+
 [tool.setuptools.dynamic]
 version = {attr = "peartree.__version__.__version__"}
 

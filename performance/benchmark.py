@@ -4,6 +4,7 @@ import argparse
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager
 import hashlib
+from importlib import import_module
 from importlib.metadata import version
 import json
 from pathlib import Path
@@ -16,7 +17,6 @@ from unittest.mock import patch
 import partridge
 
 from peartree import load_feed_as_graph
-from peartree import feed as feed_loader
 from peartree import graph, paths, summarizer
 
 
@@ -41,6 +41,15 @@ def measure_calls(stack, timings, module, name, stage):
     stack.enter_context(patch.object(module, name, wrapped))
 
 
+def optional_module(name):
+    try:
+        return import_module(name)
+    except ModuleNotFoundError as exc:
+        if exc.name != name:
+            raise
+        return None
+
+
 def graph_checksum(result):
     nodes = sorted((node, data) for node, data in result.nodes(data=True))
     edges = sorted((u, v, data['mode'], round(data['length'], 8))
@@ -54,7 +63,7 @@ def run_trial(args, selected_feed=None):
     with ExitStack() as stack:
         for module, function, stage in [
             (partridge, 'load_feed', 'feed_open'),
-            (feed_loader, '_select_service_day', 'calendar_and_trips'),
+            (optional_module('peartree.feed'), '_select_service_day', 'calendar_and_trips'),
             (summarizer, '_linearly_interpolate_infill_times', 'interpolation'),
             (summarizer, '_generate_route_processing_results', 'edge_and_wait_observations'),
             (graph, 'generate_summary_edge_costs', 'edge_aggregation'),
@@ -67,7 +76,8 @@ def run_trial(args, selected_feed=None):
         with timed(times, 'total'):
             if selected_feed is None:
                 with timed(times, 'service_selection'):
-                    selected_feed = paths.get_representative_feed(args.feed, service_date=args.date)
+                    options = {'service_date': args.date} if args.date is not None else {}
+                    selected_feed = paths.get_representative_feed(str(args.feed), **options)
             counts = {}
             for table in ('trips', 'stop_times', 'stops', 'routes', 'frequencies'):
                 with timed(times, f'table_{table}'):

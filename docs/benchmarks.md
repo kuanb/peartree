@@ -1,5 +1,35 @@
 # Benchmarks
 
+## Pull request performance check
+
+The **GTFS performance regression** check measures the proposed merge and
+exact PR target commit on the same runner. It generates one fixed GTFS
+archive with 576 stops and 16,128 stop-time rows. Both revisions load the
+same bytes. The check alternates execution order and compares the medians
+of five trials after warming the file cache with one unmeasured trial per side.
+Each timed sample still starts in a fresh process with an unloaded feed.
+
+The Actions summary reports per-stage results, including service-date
+selection, stop and stop-time parsing, graph assembly, walking stop lookup,
+and timetable indexing after the feed is materialized. The job fails when a comparable stage slows by
+more than the largest of 25% of the base median, 25 ms, or three base median
+absolute deviations. The artifacts include the individual timings, commit
+IDs, workload sizes, and dependency versions. Candidate-only stages are
+reported and become comparable after they reach the target branch.
+
+To reproduce it, supply a separate checkout of the intended target.
+
+```sh
+bash performance/run-ci.sh /path/to/target-checkout /tmp/peartree-performance
+```
+
+The check uses a pinned Python 3.11 dependency set. The pre-1.0 target
+uses pandas 1.5 because its graph code still calls APIs removed in pandas
+2. The version difference is shown in the first PR's report. Future baselines
+with modern packaging use the same pandas version as the candidate.
+
+## Manual graph benchmark
+
 Run the graph benchmark from the repository root. Cold trials reopen the ZIP
 and select the service day. Warm trials reuse a loaded feed and rebuild the
 graph. The report includes input sizes, per-table and per-stage timings,
