@@ -1,5 +1,5 @@
 # Shared on both sides of the PR timing comparison.
-fiona==1.9.6
+fiona==1.10b2
 geopandas==1.0.0
 networkx==3.2.1
 numpy==1.26.4
