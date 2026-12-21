@@ -168,3 +168,26 @@ def test_exact_boarding_with_fractional_footpaths():
     assert journey.arrival == 30800
     assert journey.walking_seconds == 120
     assert all(leg.duration >= 0 for leg in journey.legs)
+
+
+def test_string_gtfs_drop_off_and_numeric_specific_transfer_selectors():
+    trips = [('line', [event('A', 0), event('B', 10, drop_off=1), event('C', 20)])]
+    feed = feed_for(trips)
+    feed.stop_times['drop_off_type'] = feed.stop_times.drop_off_type.astype(str)
+    timetable = build_timetable(feed)
+    assert not route(timetable, 'A', 'B', 0)
+    assert route(timetable, 'A', 'C', 0)[0].arrival == 20
+    feed.transfers.loc[0] = ('A', 'B', 3, 0)
+    feed.transfers['from_route_id'] = [42]
+    with pytest.raises(ValueError, match='specific'):
+        build_timetable(feed)
+
+
+def test_equal_arrival_prefers_less_walking_within_round():
+    trips = [
+        ('first', [event('B', 10), event('C', 50)]),
+        ('second', [event('A', 12), event('C', 50)]),
+    ]
+    timetable = build_timetable(feed_for(trips), footpaths=[('A', 'B', 10)])
+    journey, = route(timetable, 'A', 'C', 0, max_transfers=0, max_walk_seconds=10)
+    assert journey.arrival == 50 and journey.walking_seconds == 0

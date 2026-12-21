@@ -27,11 +27,14 @@ Peartree 1.0 supports Python 3.11 through 3.13.
     python -m pip install peartree
     python -m pip install 'peartree[plot]'
 
-The plotting extra installs Matplotlib and OSMnx. In a source checkout,
+The plotting extra installs Matplotlib. Install the osm extra for OSMnx. In a source checkout,
 use ``python -m pip install -e '.[test,plot]'`` to install dependencies and
 test tools. This replaces the separate requirements files and
 ``python setup.py`` commands used by 0.6.x. Add ``notebooks`` to the extras
 when using the examples with Jupyter.
+
+Read the `Peartree documentation <https://kuanbutts.com/peartree/>`_
+for graph and timetable examples and the 1.0 migration guide.
 
 Usage
 -----

@@ -121,3 +121,15 @@ def test_walk_index_matches_wrapped_and_coincident_distances():
     assert boundary.to_node.tolist() == ['same']
     empty = generate_cross_feed_edges(nx.MultiDiGraph(), 'a', stops, [], 10)
     assert list(empty) == list(result)
+
+
+def test_ids_that_look_like_pandas_missing_values_are_preserved(tmp_path):
+    folder = unpack_fixture(tmp_path)
+    for table in ('calendar.txt', 'calendar_dates.txt'):
+        source = folder / table
+        source.write_text(source.read_text().replace('01,', 'NA,'), encoding='utf-8')
+    trips = folder / 'trips.txt'
+    trips.write_text(trips.read_text().replace('01,01,', '01,NA,'), encoding='utf-8')
+    feed = get_representative_feed(folder)
+    assert set(feed.trips.service_id) == {'NA'}
+    assert set(feed.stop_times.stop_id) == {'001', '002', '003'}

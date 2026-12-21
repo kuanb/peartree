@@ -1,6 +1,7 @@
 """GTFS service-day selection using Partridge's lazy table loader."""
 
 from datetime import date, datetime, timedelta
+from os.path import getsize
 from os import fspath
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,7 +9,10 @@ from weakref import finalize
 from zipfile import BadZipFile, ZipFile
 
 import numpy as np
+import pandas as pd
 import partridge as ptg
+from partridge.config import default_config, empty_config
+from partridge.utilities import detect_encoding
 
 
 class InvalidGTFS(ValueError):
@@ -18,6 +22,34 @@ class InvalidGTFS(ValueError):
 _WEEKDAYS = (
     'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
 )
+
+
+class _Feed(ptg.gtfs.Feed):
+    """Keep IDs such as 'NA' and 'NULL' when reading a Partridge table."""
+
+    def _read_csv(self, filename):
+        path = self._pathmap.get(filename)
+        if path is None or getsize(path) == 0:
+            columns = default_config().nodes.get(filename, {}).get('required_columns', ())
+            return pd.DataFrame(columns=columns)
+        with open(path, 'rb') as source:
+            encoding = detect_encoding(source)
+        frame = pd.read_csv(path, dtype=str, encoding=encoding, index_col=False,
+                            keep_default_na=False, na_values=[''])
+        frame.columns = frame.columns.str.strip()
+        if not frame.empty:
+            for column in frame.columns:
+                frame[column] = frame[column].str.strip()
+        return frame
+
+
+class _SourceFeed(_Feed):
+    def get(self, filename):
+        # Calendar selection and the filtered view both need the raw trips.
+        # Other raw tables can be released after the filtered view reads them.
+        if filename == 'trips.txt':
+            return super().get(filename)
+        return self._read_csv(filename)
 
 
 def _open_source(path):
@@ -95,8 +127,10 @@ def load_service_day(path, service_date=None):
     extracted = None
     try:
         source, extracted = _open_source(path)
-        selected, services, trip_count = _select_service_day(ptg.load_feed(source), service_date)
-        feed = ptg.load_feed(source, view={'trips.txt': {'service_id': services}})
+        raw = _SourceFeed(source, config=empty_config())
+        selected, services, trip_count = _select_service_day(
+            _Feed(raw, config=default_config()), service_date)
+        feed = _Feed(raw, view={'trips.txt': {'service_id': services}}, config=default_config())
     except (AttributeError, KeyError, ValueError, TypeError, OSError, BadZipFile) as exc:
         if extracted is not None:
             extracted.cleanup()

@@ -10,7 +10,8 @@ import numpy as np
 import pandas as pd
 
 from peartree.feed import InvalidGTFS, load_service_day, require_scheduled_service
-from peartree.parallel import interpolate_stop_events, order_stop_times
+from peartree.parallel import order_stop_times
+from peartree.summarizer import _linearly_interpolate_infill_times
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,28 +101,44 @@ def build_timetable(feed, *, service_date=None, footpaths=()):
     stop_index = {stop: index for index, stop in enumerate(stop_ids)}
     all_trips = feed.trips.set_index('trip_id')
     groups = defaultdict(list)
-    ordered = order_stop_times(feed.stop_times)
-    missing_trips = set(all_trips.index) - set(ordered.trip_id)
+    ordered = order_stop_times(feed.stop_times).reset_index(drop=True)
+    ordered = _linearly_interpolate_infill_times(ordered)
+    trip_ids = ordered.trip_id.to_numpy()
+    missing_trips = set(all_trips.index) - set(trip_ids)
     if missing_trips:
         sample = min(missing_trips)
         raise InvalidGTFS(f'Trip {sample!r} has no stop times.')
-    for trip_id, rows in ordered.groupby('trip_id', sort=False):
-        trip = all_trips.loc[trip_id]
-        if rows[['arrival_time', 'departure_time']].isna().any().any():
-            rows = interpolate_stop_events(rows)
-        arrivals = rows.arrival_time.to_numpy(dtype=float)
-        departures = rows.departure_time.to_numpy(dtype=float)
-        if (not np.isfinite(arrivals).all() or not np.isfinite(departures).all()
-                or (arrivals < 0).any() or (departures < arrivals).any()
-                or (arrivals[1:] < departures[:-1]).any()):
-            raise InvalidGTFS(f'Trip {trip_id!r} has missing or nonmonotonic service times.')
-        pickup = tuple(rows.pickup_type.fillna(0).eq(0)) if 'pickup_type' in rows else (True,) * len(rows)
-        drop_off = (tuple(rows.drop_off_type.fillna(0).eq(0))
-                    if 'drop_off_type' in rows else (True,) * len(rows))
-        stops = tuple(stop_index[stop] for stop in rows.stop_id)
-        direction = trip.get('direction_id')
-        key = trip.route_id, int(direction) if pd.notna(direction) and direction in (0, 1) else None, stops
-        groups[key].append(_Trip(trip_id, tuple(arrivals), tuple(departures), pickup, drop_off))
+    arrivals = ordered.arrival_time.to_numpy(dtype=float)
+    departures = ordered.departure_time.to_numpy(dtype=float)
+    stop_codes = ordered.stop_id.map(stop_index).to_numpy()
+    ordinary = {}
+    for field in ('pickup_type', 'drop_off_type'):
+        if field in ordered:
+            try:
+                ordinary[field] = pd.to_numeric(ordered[field]).fillna(0).eq(0).to_numpy()
+            except (ValueError, TypeError) as exc:
+                raise InvalidGTFS(f'Invalid {field} in stop_times.txt.') from exc
+        else:
+            ordinary[field] = np.ones(len(ordered), dtype=bool)
+    changes = np.flatnonzero(trip_ids[1:] != trip_ids[:-1]) + 1
+    invalid = (~np.isfinite(arrivals) | ~np.isfinite(departures)
+               | (arrivals < 0) | (departures < arrivals))
+    reversed_pairs = arrivals[1:] < departures[:-1]
+    reversed_pairs[changes - 1] = False
+    invalid[1:] |= reversed_pairs
+    if invalid.any():
+        raise InvalidGTFS(f'Trip {trip_ids[invalid][0]!r} has missing or nonmonotonic service times.')
+    boundaries = np.r_[0, changes, len(ordered)]
+    directions = all_trips.get('direction_id', pd.Series(dtype=float)).to_dict()
+    routes = all_trips.route_id.to_dict()
+    for start, end in zip(boundaries, boundaries[1:]):
+        trip_id = trip_ids[start]
+        direction = directions.get(trip_id)
+        stops = tuple(map(int, stop_codes[start:end]))
+        key = routes[trip_id], int(direction) if pd.notna(direction) and direction in (0, 1) else None, stops
+        groups[key].append(_Trip(
+            trip_id, tuple(arrivals[start:end]), tuple(departures[start:end]),
+            tuple(ordinary['pickup_type'][start:end]), tuple(ordinary['drop_off_type'][start:end])))
 
     patterns = tuple(_Pattern(*key, tuple(trips)) for key, trips in groups.items())
     reverse = [[] for _ in stop_ids]

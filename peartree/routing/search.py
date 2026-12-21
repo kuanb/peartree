@@ -93,20 +93,25 @@ def _earliest_boarding(timetable, label):
     return max(label.arrival, label.alighted_time + minimum)
 
 
-def _scan_round(timetable, previous, reached, earlier_rounds):
+def _scan_round(timetable, previous, reached, earlier_rounds, target, arrival_limit):
     """Use prior-round labels to scan each affected route pattern."""
     marked = {pattern for stop in previous for pattern in timetable.stop_patterns[stop]}
     stops = timetable.stop_ids
     for index in sorted(marked):
         pattern = timetable.patterns[index]
         available = [
-            [(_earliest_boarding(timetable, label), label) for label in previous.get(stop, ())]
+            [(ready, label) for label in previous.get(stop, ())
+             if (ready := _earliest_boarding(timetable, label)) <= arrival_limit]
             for stop in pattern.stops
         ]
+        first = next((i for i, labels in enumerate(available) if labels), len(available))
         for trip in pattern.trips:
             boarded = None
             departure = 0.0
-            for position, stop in enumerate(pattern.stops):
+            for position in range(first, len(pattern.stops)):
+                stop = pattern.stops[position]
+                if trip.arrivals[position] > arrival_limit:
+                    break
                 if boarded is not None and trip.drop_off[position]:
                     arrival = float(trip.arrivals[position])
                     if not any(label.walked <= boarded.walked and label.arrival <= arrival
@@ -121,6 +126,8 @@ def _scan_round(timetable, previous, reached, earlier_rounds):
                             legs = (wait, ride)
                         _insert(reached, _Label(stop, ride.arrival, boarded.walked, stop, ride.arrival,
                                                 boarded, legs))
+                        if stop == target:
+                            arrival_limit = min(arrival_limit, ride.arrival)
                 if trip.pickup[position]:
                     event = trip.departures[position]
                     for earliest, label in available[position]:
@@ -166,7 +173,8 @@ def route(timetable: Timetable, origin: str, destination: str, departure: float,
     for boardings in range(max_transfers + 2):
         if boardings:
             reached = defaultdict(list)
-            _scan_round(timetable, previous, reached, earlier_rounds)
+            arrival_limit = options[-1].arrival if options else inf
+            _scan_round(timetable, previous, reached, earlier_rounds, target, arrival_limit)
             if not reached:
                 break
             seeds = [label for at_stop in reached.values() for label in at_stop]
@@ -179,7 +187,8 @@ def route(timetable: Timetable, origin: str, destination: str, departure: float,
             goal = min(previous[target], key=lambda label: (label.arrival, label.walked))
             # Walking and the first boarding both have zero transfers.
             if options and max(0, boardings - 1) == options[-1].transfers:
-                if goal.arrival >= options[-1].arrival:
+                best = options[-1]
+                if (goal.arrival, goal.walked) >= (best.arrival, best.walking_seconds):
                     continue
                 options.pop()
             if not options or goal.arrival < options[-1].arrival:

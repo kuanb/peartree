@@ -40,10 +40,10 @@ History
 ------------------
 
 * PyPI initial release
-1.0.0 (in development)
-----------------------
+1.0.0
+-----
 
-* Support Python 3.11 through 3.13 and use Partridge 1.1.2 or later.
+* Support Python 3.11 through 3.13 and use the Partridge 1.1.2 series.
 * Select the earliest busiest date by default. Pass `service_date` to
   `get_representative_feed` to choose a specific operating date.
 * The analysis window is half-open, `[start_time, end_time)`, measured in
@@ -59,3 +59,13 @@ History
 * Interpolation fills missing interior events between time anchors in stop
   sequence order. Missing end anchors stay missing and do not create edges
   that skip intervening stops.
+
+* Batch trip and stop observations and index nearby walk transfers. Walk
+  transfers are symmetric. Graph nodes retain their original feed and stop
+  IDs for joins.
+* Add reusable timetables, earliest-arrival queries, directed footpaths,
+  transfer constraints, and walk, wait and ride itinerary legs.
+* Retain optional GTFS shape geometry for route maps and support straight
+  graph edges, street backgrounds, and caller-supplied rasters.
+* Preserve modes and alternatives during simplification, and store edge
+  keys, CRS and attributes in versioned graph archives with a legacy reader.

@@ -10,7 +10,7 @@ def fixture(filename):
 
 
 def test_feed_to_graph_plot():
-    pytest.importorskip('osmnx')
+    pytest.importorskip('matplotlib')
     path = fixture('caltrain-2017-07-24.zip')
     feed = get_representative_feed(path)
 
@@ -28,7 +28,7 @@ def test_feed_to_graph_plot():
 def test_route_and_graph_rendering_share_axes_and_support_backgrounds(epsg):
     import networkx as nx
     import numpy as np
-    from matplotlib import pyplot as plt
+    plt = pytest.importorskip('matplotlib.pyplot')
     from pyproj import Transformer
 
     from peartree import reproject
