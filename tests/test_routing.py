@@ -1,4 +1,5 @@
 from collections import deque
+from functools import partial
 from pathlib import Path
 from random import Random
 from types import SimpleNamespace
@@ -7,6 +8,14 @@ import pandas as pd
 import pytest
 
 from peartree.routing import build_timetable, route
+
+
+
+@pytest.fixture(params=['python', 'rust'])
+def compile_timetable(request):
+    if request.param == 'rust':
+        pytest.importorskip('_peartree_native')
+    return partial(build_timetable, backend=request.param)
 
 
 def feed_for(trips, rules=(), extra_stops=()):
@@ -74,10 +83,10 @@ def exhaustive(trips, paths, origin, destination, departure, limit, budget, rule
     return options
 
 
-def test_ac_transit_frozen_walkthrough():
+def test_ac_transit_frozen_walkthrough(compile_timetable):
     path = Path(__file__).parents[1] / 'examples/data/ac_transit_walkthrough.zip'
     paths = [('51a-alight', '1t-board', 300)]
-    schedule = build_timetable(path, footpaths=paths)
+    schedule = compile_timetable(path, footpaths=paths)
     request = 30600
     journey, = route(schedule, 'santa-clara-mozart', '10th-avenue-sb', request,
                      max_transfers=1, max_walk_seconds=300)
@@ -90,14 +99,14 @@ def test_ac_transit_frozen_walkthrough():
     assert not route(schedule, '10th-avenue-sb', 'santa-clara-mozart', request)
 
 
-def test_overtaking_repeated_stops_restrictions_and_pareto_results():
+def test_overtaking_repeated_stops_restrictions_and_pareto_results(compile_timetable):
     trips = [
         ('loop', [event('A', 10, pickup=1), event('X', 15), event('A', 20), event('B', 40)]),
         ('loop', [event('A', 21), event('X', 22), event('A', 23), event('B', 30)]),
         ('slow', [event('A', 10), event('C', 80)]),
         ('connection', [event('B', 30), event('C', 50)]),
     ]
-    schedule = build_timetable(feed_for(trips))
+    schedule = compile_timetable(feed_for(trips))
     assert len(schedule.patterns) == 3
     pattern, = [pattern for pattern in schedule.patterns if pattern.route_id == 'loop']
     assert tuple(schedule.stop_ids[i] for i in pattern.stops) == ('A', 'X', 'A', 'B')
@@ -109,7 +118,7 @@ def test_overtaking_repeated_stops_restrictions_and_pareto_results():
     assert route(schedule, 'A', 'C', 10) == result
 
 
-def test_cumulative_walk_budget_and_stop_pair_transfer_rules():
+def test_cumulative_walk_budget_and_stop_pair_transfer_rules(compile_timetable):
     trips = [
         ('first', [event('A', 10), event('B', 20)]),
         ('second', [event('D', 32), event('E', 38)]),
@@ -117,21 +126,21 @@ def test_cumulative_walk_budget_and_stop_pair_transfer_rules():
     ]
     paths = [('O', 'A', 3), ('B', 'C', 2), ('C', 'D', 5), ('E', 'Z', 3)]
     rules = [('B', 'D', 2, 13)]
-    timetable = build_timetable(feed_for(trips, rules, ('O', 'Z', 'C')), footpaths=paths)
+    timetable = compile_timetable(feed_for(trips, rules, ('O', 'Z', 'C')), footpaths=paths)
     result, = route(timetable, 'O', 'Z', 0, max_walk_seconds=13)
     assert result.arrival == 50 and result.walking_seconds == 13
     assert sum(leg.duration for leg in result.legs) == result.elapsed
     assert not route(timetable, 'O', 'Z', 0, max_walk_seconds=12)
     assert not route(timetable, 'O', 'Z', 0, max_transfers=0)
     assert not route(timetable, 'O', 'Z', 0, max_walk_seconds=0)
-    blocked = build_timetable(
+    blocked = compile_timetable(
         feed_for(trips, [('B', 'D', 3, 0)], ('O', 'Z', 'C')), footpaths=paths)
     assert not route(blocked, 'O', 'Z', 0, max_walk_seconds=13)
     with pytest.raises(ValueError, match='transfer_type'):
-        build_timetable(feed_for(trips, [('B', 'D', 1, 0)]))
+        compile_timetable(feed_for(trips, [('B', 'D', 1, 0)]))
 
 
-def test_small_random_timetables_match_raw_event_oracle():
+def test_small_random_timetables_match_raw_event_oracle(compile_timetable):
     rng = Random(1312)
     stops = list('ABCD')
     for _ in range(35):
@@ -146,49 +155,52 @@ def test_small_random_timetables_match_raw_event_oracle():
             trips.append((str(i % 2), events))
         paths = [(rng.choice(stops), rng.choice(stops), rng.randrange(5)) for _ in range(4)]
         rules = [('A', 'B', 2, 3), ('C', 'C', 3, 0)]
-        timetable = build_timetable(feed_for(trips, rules, stops), footpaths=paths)
+        timetable = compile_timetable(feed_for(trips, rules, stops), footpaths=paths)
+        reference = build_timetable(feed_for(trips, rules, stops), footpaths=paths)
         for origin, target in [('A', 'B'), ('D', 'A')]:
             for departure in (0, 7, 20):
                 actual = route(timetable, origin, target, departure,
                                max_transfers=2, max_walk_seconds=5)
+                assert actual == route(reference, origin, target, departure,
+                                       max_transfers=2, max_walk_seconds=5)
                 assert [(j.transfers, j.arrival) for j in actual] == exhaustive(
                     trips, paths, origin, target, departure, 2, 5, rules)
                 for journey in actual:
                     assert sum(leg.duration for leg in journey.legs) == journey.elapsed
 
 
-def test_exact_boarding_with_fractional_footpaths():
+def test_exact_boarding_with_fractional_footpaths(compile_timetable):
     trips = [
         ('1', [event('A', 30500), event('B', 30600)]),
         ('2', [event('D', 30720), event('E', 30800)]),
     ]
     paths = [('B', 'C', 30.2), ('C', 'P', 40.4), ('P', 'D', 49.4)]
-    table = build_timetable(feed_for(trips, extra_stops=('C', 'P')), footpaths=paths)
+    table = compile_timetable(feed_for(trips, extra_stops=('C', 'P')), footpaths=paths)
     journey, = route(table, 'A', 'E', 30500, max_walk_seconds=120)
     assert journey.arrival == 30800
     assert journey.walking_seconds == 120
     assert all(leg.duration >= 0 for leg in journey.legs)
 
 
-def test_string_gtfs_drop_off_and_numeric_specific_transfer_selectors():
+def test_string_gtfs_drop_off_and_numeric_specific_transfer_selectors(compile_timetable):
     trips = [('line', [event('A', 0), event('B', 10, drop_off=1), event('C', 20)])]
     feed = feed_for(trips)
     feed.stop_times['drop_off_type'] = feed.stop_times.drop_off_type.astype(str)
-    timetable = build_timetable(feed)
+    timetable = compile_timetable(feed)
     assert not route(timetable, 'A', 'B', 0)
     assert route(timetable, 'A', 'C', 0)[0].arrival == 20
     feed.transfers.loc[0] = ('A', 'B', 3, 0)
     feed.transfers['from_route_id'] = [42]
     with pytest.raises(ValueError, match='specific'):
-        build_timetable(feed)
+        compile_timetable(feed)
 
 
-def test_equal_arrival_prefers_less_walking_within_round():
+def test_equal_arrival_prefers_less_walking_within_round(compile_timetable):
     trips = [
         ('first', [event('B', 10), event('C', 50)]),
         ('second', [event('A', 12), event('C', 50)]),
     ]
-    timetable = build_timetable(feed_for(trips), footpaths=[('A', 'B', 10)])
+    timetable = compile_timetable(feed_for(trips), footpaths=[('A', 'B', 10)])
     journey, = route(timetable, 'A', 'C', 0, max_transfers=0, max_walk_seconds=10)
     assert journey.arrival == 50 and journey.walking_seconds == 0
 
@@ -207,3 +219,46 @@ def test_street_footpaths_preserve_direction_and_meter_costs():
     assert not footpaths_from_street_graph(streets, stops, max_walk_seconds=299)
     with pytest.raises(ValueError, match='positive'):
         footpaths_from_street_graph(streets, stops, max_walk_seconds=300, walk_speed_kmph=0)
+
+
+def test_native_opt_in_fallback_when_extension_is_missing(monkeypatch):
+    from peartree.routing import _native
+
+    def missing(module):
+        raise ModuleNotFoundError(name=module)
+
+    monkeypatch.setattr(_native, 'import_module', missing)
+    feed = feed_for([('line', [event('A', 0), event('B', 10)])])
+    assert build_timetable(feed).backend == 'python'
+    assert build_timetable(feed, backend='auto').backend == 'python'
+    with pytest.raises(ImportError, match='peartree-native wheel'):
+        build_timetable(feed, backend='rust')
+    with pytest.raises(ValueError, match='backend'):
+        build_timetable(feed, backend='other')
+
+
+def test_auto_uses_native_backend_when_available():
+    pytest.importorskip('_peartree_native')
+    timetable = build_timetable(feed_for([('line', [event('A', 0), event('B', 10)])]),
+                                backend='auto')
+    assert timetable.backend == 'rust'
+    assert route(timetable, 'A', 'B', 0)[0].arrival == 10
+
+
+def test_after_midnight_preserves_late_boarding_and_stop_ids(compile_timetable):
+    path = Path(__file__).parent / 'fixtures' / 'tiny_gtfs.zip'
+    table = compile_timetable(path, service_date='2025-01-08')
+    journey, = route(table, '004', '003', 86400)
+    assert journey.arrival == 86550
+    assert journey.legs[-1].trip_id == '003'
+
+
+def test_incompatible_native_wheel_does_not_break_auto(monkeypatch):
+    from peartree.routing import _native
+
+    monkeypatch.setattr(_native, 'import_module', lambda _: SimpleNamespace())
+    feed = feed_for([('line', [event('A', 0), event('B', 10)])])
+    with pytest.warns(UserWarning, match='Using Python routing'):
+        assert build_timetable(feed, backend='auto').backend == 'python'
+    with pytest.raises(ImportError, match='compatible peartree-native wheel'):
+        build_timetable(feed, backend='rust')

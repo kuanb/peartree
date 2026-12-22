@@ -60,9 +60,12 @@ def graph_checksum(result):
 
 def run_trial(args, selected_feed=None):
     times = defaultdict(float)
+    cold = selected_feed is None
+    loader = getattr(args, 'stop_times_reader', 'default')
     with ExitStack() as stack:
         for module, function, stage in [
             (partridge, 'load_feed', 'feed_open'),
+            (optional_module('peartree.feed'), '_open_source', 'feed_open'),
             (optional_module('peartree.feed'), '_select_service_day', 'calendar_and_trips'),
             (summarizer, '_linearly_interpolate_infill_times', 'interpolation'),
             (summarizer, '_generate_route_processing_results', 'edge_and_wait_observations'),
@@ -81,6 +84,10 @@ def run_trial(args, selected_feed=None):
             counts = {}
             for table in ('trips', 'stop_times', 'stops', 'routes', 'frequencies'):
                 with timed(times, f'table_{table}'):
+                    if cold and table == 'stop_times' and loader != 'default':
+                        from .gtfs_probe import load_stop_times
+
+                        load_stop_times(selected_feed, loader, times)
                     counts[table] = len(getattr(selected_feed, table))
             with timed(times, 'graph_build'):
                 result = load_feed_as_graph(
@@ -115,6 +122,7 @@ def benchmark(args):
         'window_seconds': [args.start, args.end],
         'service_date': args.date or 'busiest',
         'parallel': args.parallel,
+        'stop_times_reader': getattr(args, 'stop_times_reader', 'default'),
         'graph': {'nodes': result.number_of_nodes(), 'edges': result.number_of_edges(),
                   'sha256': identity},
         'versions': {pkg: version(pkg) for pkg in ('numpy', 'pandas', 'partridge', 'networkx')},
@@ -137,6 +145,8 @@ def main():
     parser.add_argument('--end', type=int, default=10 * 3600)
     parser.add_argument('--repeat', type=int, default=5)
     parser.add_argument('--parallel', action='store_true')
+    parser.add_argument('--stop-times-reader', choices=['default', 'filtered-python', 'rust-probe'],
+                        default='default', help='experimental graph benchmark readers')
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error('--repeat must be positive')

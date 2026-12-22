@@ -1,0 +1,53 @@
+name: Native backend
+
+on:
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'peartree/routing/**'
+      - 'peartree/feed.py'
+      - 'performance/gtfs_probe.py'
+      - 'tests/test_routing.py'
+      - 'tests/test_gtfs_probe.py'
+      - '.github/workflows/native-backend.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: '1.86.0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python -m pip install '.[test]' 'maturin>=1.8,<2'
+      - name: Exercise Python fallback without the extension
+        run: python -m pytest tests/test_routing.py -q
+      - run: rustup toolchain install 1.86.0 --profile minimal
+      - name: Build and test the installable Rust wheel
+        run: |
+          maturin build --locked --release --manifest-path native/Cargo.toml --out native-wheels
+          python -m pip install native-wheels/*.whl
+          python -I -c 'from _peartree_native import NativeTimetable'
+          python -m pytest tests/test_routing.py -q
+      - name: Test the experimental graph reader
+        run: |
+          maturin build --locked --release --features gtfs-probe --manifest-path native/Cargo.toml --out probe-wheels
+          python -m pip install --force-reinstall probe-wheels/*.whl
+          python -I -c 'from _peartree_native import read_stop_times'
+          python -m pytest tests/test_gtfs_probe.py -q
+      - uses: actions/upload-artifact@v7
+        with:
+          name: peartree-native-${{ matrix.os }}
+          path: native-wheels/*.whl
