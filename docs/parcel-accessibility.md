@@ -24,7 +24,7 @@ and a sparse table of minimum walk times by parcel and route or station.
 Install the optional dependencies from a source checkout.
 
 ```sh
-python -m pip install '.[analysis,osm]'
+python -m pip install '.[analysis,osm,plot]'
 ```
 
 Generate the walk graph with intermediate OSM vertices for closer snaps.
@@ -44,7 +44,7 @@ ox.save_graphml(walk, "walk.graphml")
 python -m examples.parcel_accessibility \
   --parcels parcels.geojson --parcel-id PRINTPARCEL --walk-graph walk.graphml \
   --ac-gtfs actransit.zip --bart-gtfs bart.zip --date 2026-12-21 \
-  --output fruitvale-results
+  --output fruitvale-results --plots
 ```
 
 ## Method
@@ -66,6 +66,17 @@ route or station. It stores reachable pairs and distinguishes unsnapped
 parcels from snapped parcels with no service within ten minutes.
 
 ## Pilot result
+
+![Fruitvale map showing AC Transit route counts and walking times to the BART entrance by parcel](assets/fruitvale-parcel-access-map.png)
+
+Each point represents a parcel. The left map shows how many routes can be
+reached within ten minutes. The right map shows modeled walk time to the
+Fruitvale BART entrance.
+
+![Cumulative share of parcels with access by walk time and counts of reachable parcels by bus route](assets/fruitvale-parcel-coverage-chart.png)
+
+The coverage curve uses all 1,396 pilot parcels as its denominator. The bar
+chart counts each parcel once per reachable AC Transit route.
 
 | Measure | Count |
 | --- | ---: |
@@ -89,3 +100,7 @@ network.
 The outputs record exact input checksums. The pilot covers the documented
 Fruitvale envelope. Regional analysis needs wider parcel and pedestrian
 coverage and connector review in the additional areas.
+
+The command writes `parcel_coverage.csv`, `reachable_services.csv`, and
+`summary.json` to the output directory. With `--plots`, it also writes the
+map and chart PNGs using the same results that go into the CSVs.

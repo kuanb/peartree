@@ -90,6 +90,16 @@ def apply_pedestrian_direction(graph):
     graph.remove_edges_from(blocked)
 
 
+def parcel_representative_points(parcels, parcel_id):
+    """Return one projected interior point per unique parcel ID."""
+    parcels = parcels[[parcel_id, parcels.geometry.name]].copy()
+    parcels[parcel_id] = parcels[parcel_id].astype(str)
+    parcels.geometry = parcels.geometry.make_valid()
+    parcels = parcels.dissolve(by=parcel_id).reset_index()
+    parcels = parcels.to_crs(parcels.estimate_utm_crs())
+    return parcels.set_geometry(parcels.representative_point())
+
+
 def parcel_accessibility(network, parcels, access, *, parcel_id, speed_kmph=4.5,
                          cutoff_seconds=600, max_snap_meters=75, backend="auto"):
     """Return coverage, reachable parcel-service pairs, and snap diagnostics."""
@@ -105,19 +115,14 @@ def parcel_accessibility(network, parcels, access, *, parcel_id, speed_kmph=4.5,
         raise ValueError("Supply parcels with nonempty, stable identifiers.")
     if not isfinite(cutoff_seconds) or cutoff_seconds < 0:
         raise ValueError("Walk cutoff must be finite and nonnegative.")
-    parcels = parcels[[parcel_id, parcels.geometry.name]].copy()
-    parcels[parcel_id] = parcels[parcel_id].astype(str)
-    parcels.geometry = parcels.geometry.make_valid()
-    parcels = parcels.dissolve(by=parcel_id).reset_index()
-    metric = parcels.estimate_utm_crs()
-    parcel_points = parcels.to_crs(metric).representative_point()
-    access = access.to_crs(metric).reset_index(drop=True)
+    parcels = parcel_representative_points(parcels, parcel_id)
+    access = access.to_crs(parcels.crs).reset_index(drop=True)
     street_ids = tuple(network)
     x, y = zip(*[(network.nodes[node]["x"], network.nodes[node]["y"]) for node in street_ids])
-    project = Transformer.from_crs(network.graph["crs"], metric, always_xy=True)
+    project = Transformer.from_crs(network.graph["crs"], parcels.crs, always_xy=True)
     street_x, street_y = project.transform(x, y)
     tree = cKDTree(np.column_stack([street_x, street_y]))
-    parcel_snaps = _snap(parcel_points, tree, max_snap_meters)
+    parcel_snaps = _snap(parcels.geometry, tree, max_snap_meters)
     access_snaps = _snap(access.geometry, tree, max_snap_meters)
 
     # Reverse the street arcs so each route or station is one bounded
@@ -180,6 +185,7 @@ def main():
     parser.add_argument("--speed-kmph", type=float, default=4.5)
     parser.add_argument("--snap-meters", type=float, default=75)
     parser.add_argument("--backend", choices=["auto", "scipy", "networkx"], default="auto")
+    parser.add_argument("--plots", action="store_true", help="also write a parcel map and coverage chart")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not 0 <= args.start < args.end:
@@ -222,6 +228,12 @@ def main():
     report["total_seconds"] = perf_counter() - total_start
     summary = json.dumps(report, indent=2, sort_keys=True)
     (args.output / "summary.json").write_text(summary + "\n")
+    if args.plots:
+        from .plot_parcel_accessibility import render_accessibility
+
+        points = parcel_representative_points(parcels, args.parcel_id)
+        render_accessibility(network, points, access, coverage, pairs, parcel_id=args.parcel_id,
+                             report=report, output_dir=args.output)
     print(summary)
 
 
