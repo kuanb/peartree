@@ -170,3 +170,68 @@ median repeated query takes about 5 ms. The measured workloads favor keeping
 the release pure Python. Revisit a native scan if repeated queries become
 a measured bottleneck and a pre-encoded timetable can be reused with
 full walking and transfer parity.
+
+## Rust backend and current AC Transit feed
+
+The agency's active [static GTFS download](https://api.actransit.org/transit/Help/Api/GET-gtfs-download)
+returned version `S1000256`, valid from August 9, 2026 through April 3, 2027.
+The ZIP still matches the archived SHA-256 above. These measurements use the
+December 21, 2026 service day, with 4,985 trips, 4,118 stops, and 229,139 stop
+times. The 2020 example remains a fixed routing correctness fixture.
+
+### Reusing a native timetable
+
+Pass `--backend python` or `--backend rust` to the same query benchmark after
+installing the optional wheel.
+
+```sh
+python -m performance.benchmark_routing actransit.zip --date 2026-12-21 \
+  --repeat 5 --backend rust --od 6164 2488 31200 --od 2844 3720 29520 \
+  --od 6402 6553 31440 --od 5308 5572 30300
+```
+
+| Routing backend | Median cold timetable build | Repeated query p50 | Repeated query p95 | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Python | 1.65 s | 5.08 ms | 10.49 ms | 471 MiB |
+| Rust scans | 1.79 s | 0.88 ms | 2.61 ms | 471 MiB |
+
+The native encode took about 100 ms once per timetable. Full itinerary
+checksums matched for all four AC Transit queries and the frozen 51A → 1T
+journey. The small fixture showed little query-time difference. The measured
+gain favors reusing the native timetable for many queries.
+
+### Cold graph initialization
+
+The experimental reader is built with `--features gtfs-probe`. Measure the
+production loader, a Python reader that filters trips before normalizing
+the other columns, and the Rust reader with the following command.
+
+```sh
+python -m performance.benchmark actransit.zip --date 2026-12-21 --repeat 5 \
+  --stop-times-reader rust-probe
+```
+
+Use `default` and `filtered-python` for the other two comparisons. The graph
+timing includes reading the ZIP, selecting service, materializing the Python
+tables, and building the final NetworkX graph.
+
+| Stop-time reader | Cold graph | Stop-time table | Warm graph | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Current Python loader | 1.891 s | 1.233 s | 0.464 s | 489 MiB |
+| Python, filtered before normalization | 1.582 s | 0.952 s | 0.459 s | 467 MiB |
+| Experimental Rust reader | 1.030 s | 0.404 s | 0.464 s | 279 MiB |
+
+The Rust reader spent about 151 ms parsing the selected rows and 247 ms
+materializing the pandas columns and converting their remaining numeric
+fields. ZIP extraction took approximately 94 ms and service calendar
+selection excluding extraction took 50 ms. All 11 selected stop-time columns
+matched exactly across readers. Graph and journey checksums matched on both
+the large and small fixtures. The Caltrain, SamTrans, and High Desert Point
+fixtures also produced identical stop-time tables and graph attributes. Cold
+builds of the three-stop graph were approximately 24 ms with any reader.
+
+These measurements were collected on Apple Silicon with Python 3.13.13,
+pandas 3.1.2, NumPy 2.5.5 and Partridge 1.1.2. The cold-build and memory gains
+justify testing the reader as an opt-in path for larger feeds. Keep it
+benchmark-only until handling of alternate encodings and malformed CSV rows
+has been verified against the production loader.

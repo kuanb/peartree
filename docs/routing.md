@@ -52,3 +52,15 @@ Use `footpaths_from_street_graph` to convert directed pedestrian paths in a
 NetworkX or OSMnx graph to timetable footpaths. Edge lengths are in meters.
 Pass a mapping from GTFS stop IDs to street node IDs and a walk speed in
 km/h. See the offline [one-way walk example](https://github.com/kuanb/peartree/blob/master/examples/walk_network.py).
+
+## Optional native boarding scans
+
+With a compatible `peartree-native` wheel installed, pass `backend="rust"` to
+`build_timetable` to require native scans or use `backend="auto"` to allow
+falling back to Python. The default remains `backend="python"`.
+`timetable.backend` reports the backend in use. The route function and its
+journey and leg types work the same way with either backend.
+
+The extension encodes the timetable once, so reuse the compiled timetable
+across queries. The [native build instructions](https://github.com/kuanb/peartree/tree/master/native)
+cover wheel installation and the experimental GTFS benchmark.

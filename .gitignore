@@ -22,3 +22,6 @@ Pipfile
 site/
 docs/assets/gallery.png
 performance/native_probe/target/
+
+native/target/
+.venv/
