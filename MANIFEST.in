@@ -1,9 +1,11 @@
 include CONTRIBUTING.rst
 include HISTORY.rst
 include performance/benchmark.py performance/regression.py
+include performance/benchmark_analysis.py
 graft tests/fixtures
 include examples/raptor_ac_transit.py
 include examples/walk_network.py
 include examples/plot_gallery.py
+include examples/parcel_accessibility.py
 graft examples/data
 global-exclude *.py[cod]

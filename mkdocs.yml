@@ -11,6 +11,8 @@ nav:
   - Quickstart: quickstart.md
   - Graphs and GTFS: graphs.md
   - Timetable routing: routing.md
+  - Static graph analysis: analysis.md
+  - Parcel accessibility: parcel-accessibility.md
   - Map gallery: gallery.md
   - Benchmarks: benchmarks.md
   - Migration: migration.md
