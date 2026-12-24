@@ -1,5 +1,5 @@
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from math import isfinite
 from numbers import Real
 from os import PathLike
@@ -12,6 +12,8 @@ import pandas as pd
 from peartree.feed import InvalidGTFS, load_service_day, require_scheduled_service
 from peartree.parallel import order_stop_times
 from peartree.summarizer import _linearly_interpolate_infill_times
+
+from ._native import encode_timetable, native_timetable_class
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +44,12 @@ class Timetable:
     footpaths: tuple[tuple[tuple[int, float], ...], ...]
     transfer_rules: Mapping[tuple[int, int], float]
     service_date: object = None
+    _native: object = dataclass_field(default=None, init=False, repr=False, compare=False, hash=False)
+
+    @property
+    def backend(self) -> str:
+        """The routing backend in use for this timetable."""
+        return 'rust' if self._native is not None else 'python'
 
 
 def _seconds(value, label):
@@ -83,14 +91,18 @@ def _transfer_rules(feed, stop_index):
     return rules
 
 
-def build_timetable(feed, *, service_date=None, footpaths=()):
+def build_timetable(feed, *, service_date=None, footpaths=(), backend='python'):
     """Compile a selected GTFS feed or load a GTFS path and compile one day.
 
     Footpaths are directed (from_stop_id, to_stop_id, seconds) triples.
     Supported stop-pair transfer rules are recommended, minimum time and
     prohibited. A rule constrains boarding after alighting, and a footpath
     supplies the actual walking connection when the two stops differ.
+
+    Use backend='rust' to require the optional native wheel or backend='auto'
+    to use it when available. The default uses the Python implementation.
     """
+    constructor = native_timetable_class(backend)
     selected = None
     if isinstance(feed, (str, PathLike)):
         feed, selected, _ = load_service_day(feed, service_date)
@@ -153,7 +165,10 @@ def build_timetable(feed, *, service_date=None, footpaths=()):
         source_index, target_index = stop_index[source], stop_index[target]
         if source_index != target_index:
             paths[source_index][target_index] = min(seconds, paths[source_index].get(target_index, np.inf))
-    return Timetable(stop_ids, MappingProxyType(stop_index), patterns,
-                     tuple(tuple(indices) for indices in reverse),
-                     tuple(tuple(links.items()) for links in paths),
-                     MappingProxyType(_transfer_rules(feed, stop_index)), selected)
+    timetable = Timetable(stop_ids, MappingProxyType(stop_index), patterns,
+                          tuple(tuple(indices) for indices in reverse),
+                          tuple(tuple(links.items()) for links in paths),
+                          MappingProxyType(_transfer_rules(feed, stop_index)), selected)
+    if constructor is not None:
+        object.__setattr__(timetable, '_native', encode_timetable(timetable, constructor))
+    return timetable

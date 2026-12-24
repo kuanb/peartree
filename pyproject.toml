@@ -31,6 +31,8 @@ dependencies = [
 [project.optional-dependencies]
 plot = ["matplotlib>=3.8.4"]
 osm = ["osmnx>=2.0.0"]
+analysis = ["scipy>=1.13.1"]
+analysis-rust = ["rustworkx>=0.17"]
 docs = ["matplotlib>=3.8.4", "mkdocs>=1.6"]
 test = ["pytest>=8.3", "ruff>=0.11"]
 benchmark = ["psutil>=6"]

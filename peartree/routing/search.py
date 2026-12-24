@@ -117,15 +117,8 @@ def _scan_round(timetable, previous, reached, earlier_rounds, target, arrival_li
                     if not any(label.walked <= boarded.walked and label.arrival <= arrival
                                for label in earlier_rounds.get(stop, ()) if label.alighted_stop == stop):
                         boarding_time = max(boarded.arrival, departure)
-                        ride = Leg('ride', stops[boarded.stop], stops[stop], boarding_time,
-                                   max(boarding_time, arrival), pattern.route_id, trip.trip_id)
-                        legs = (ride,)
-                        if boarded.arrival < boarding_time:
-                            wait = Leg('wait', stops[boarded.stop], stops[boarded.stop],
-                                       boarded.arrival, boarding_time)
-                            legs = (wait, ride)
-                        _insert(reached, _Label(stop, ride.arrival, boarded.walked, stop, ride.arrival,
-                                                boarded, legs))
+                        ride = _ride_label(stops, stop, arrival, boarding_time, pattern, trip, boarded)
+                        _insert(reached, ride)
                         if stop == target:
                             arrival_limit = min(arrival_limit, ride.arrival)
                 if trip.pickup[position]:
@@ -134,6 +127,42 @@ def _scan_round(timetable, previous, reached, earlier_rounds, target, arrival_li
                         feasible = event >= earliest or isclose(event, earliest, abs_tol=1e-9, rel_tol=0)
                         if feasible and (boarded is None or label.walked < boarded.walked):
                             boarded, departure = label, float(event)
+
+
+def _ride_label(stops, stop, arrival, boarding_time, pattern, trip, boarded):
+    arrival = max(boarding_time, arrival)
+    ride = Leg('ride', stops[boarded.stop], stops[stop], boarding_time,
+               arrival, pattern.route_id, trip.trip_id)
+    legs = (ride,)
+    if boarded.arrival < boarding_time:
+        wait = Leg('wait', stops[boarded.stop], stops[boarded.stop], boarded.arrival, boarding_time)
+        legs = (wait, ride)
+    return _Label(stop, arrival, boarded.walked, stop, arrival, boarded, legs)
+
+
+def _scan_native_round(timetable, previous, reached, earlier_rounds, target, arrival_limit):
+    labels = []
+    ready = []
+    for stop, stop_labels in previous.items():
+        boardings = []
+        for label in stop_labels:
+            earliest = _earliest_boarding(timetable, label)
+            if earliest <= arrival_limit:
+                boardings.append((len(labels), earliest, label.arrival, label.walked))
+                labels.append(label)
+        if boardings:
+            ready.append((stop, boardings))
+    earlier = [
+        (stop, [(label.arrival, label.walked) for label in at_stop if label.alighted_stop == stop])
+        for stop, at_stop in earlier_rounds.items()
+    ]
+    for stop, rides in timetable._native.scan_round(ready, earlier, target, arrival_limit):
+        for pattern_id, trip_id, label_id, departure, arrival in rides:
+            pattern = timetable.patterns[pattern_id]
+            reached[stop].append(_ride_label(
+                timetable.stop_ids, stop, arrival, departure, pattern,
+                pattern.trips[trip_id], labels[label_id],
+            ))
 
 
 def _journey(label, departure, boardings):
@@ -170,11 +199,12 @@ def route(timetable: Timetable, origin: str, destination: str, departure: float,
     _expand_footpaths(timetable, previous, (initial,), walking_limit)
     earlier_rounds = defaultdict(list)
     options = []
+    scan = _scan_round if timetable._native is None else _scan_native_round
     for boardings in range(max_transfers + 2):
         if boardings:
             reached = defaultdict(list)
             arrival_limit = options[-1].arrival if options else inf
-            _scan_round(timetable, previous, reached, earlier_rounds, target, arrival_limit)
+            scan(timetable, previous, reached, earlier_rounds, target, arrival_limit)
             if not reached:
                 break
             seeds = [label for at_stop in reached.values() for label in at_stop]
