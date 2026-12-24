@@ -35,9 +35,13 @@ shasum -a 256 /tmp/peartree-release/*
    branch. Use the same version in the changelog and distribution metadata.
 2. Attach the wheel, sdist and checksums to a draft GitHub release. Verify
    downloaded artifacts against the checksums before publishing.
-3. Publish the verified files to PyPI through the project's authorized
-   publishing account or trusted publisher. A TestPyPI upload can be used
-   for a separate rehearsal when access is available.
+3. Dispatch the **Publish GitHub release to PyPI** workflow from the
+   protected default branch with the published release tag and package name.
+   It verifies the release checksums and uploads through PyPI Trusted
+   Publishing. Use `peartree` for the Python wheel and source archive or
+   `peartree-native` for the companion wheels. The two PyPI projects trust
+   `publish-pypi.yml` in the `pypi` and `pypi-native` GitHub environments,
+   respectively.
 4. Verify a clean installation from PyPI, the GitHub release downloads,
    and the public documentation links. Keep the release report and checksums
    with the GitHub release.
