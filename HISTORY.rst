@@ -1,6 +1,17 @@
 History
 =======
 
+1.1.0
+-----
+
+* Add optional SciPy-backed static graph analysis, including batched weighted
+  distance matrices, bounded reachability, and weighted inbound closeness.
+* Add optional rustworkx conversion and exact unweighted node betweenness.
+* Add opt-in Rust timetable scans with a Python fallback and benchmark an
+  experimental Rust GTFS stop-time reader.
+* Add a reproducible Fruitvale parcel-accessibility example, with a walking
+  access map, coverage chart, and CSV outputs for AC Transit and BART.
+
 0.4.0 (2018-04-22)
 ------------------
 

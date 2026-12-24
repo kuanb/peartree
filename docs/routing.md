@@ -62,5 +62,7 @@ falling back to Python. The default remains `backend="python"`.
 journey and leg types work the same way with either backend.
 
 The extension encodes the timetable once, so reuse the compiled timetable
-across queries. The [native build instructions](https://github.com/kuanb/peartree/tree/master/native)
-cover wheel installation and the experimental GTFS benchmark.
+across queries. Compatible wheels are available in the
+[GitHub release downloads](https://github.com/kuanb/peartree/releases).
+The [native build instructions](https://github.com/kuanb/peartree/tree/master/native)
+cover local builds and the experimental GTFS benchmark.

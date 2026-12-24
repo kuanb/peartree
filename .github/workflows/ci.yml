@@ -40,7 +40,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install '.[test,plot,benchmark]' ${{ matrix.constraints }}
+      - run: python -m pip install '.[test,plot,benchmark,analysis,analysis-rust]' ${{ matrix.constraints }}
       - run: python -m pytest
       - if: runner.os == 'macOS'
         run: python -m performance.benchmark_workers tests/fixtures/tiny_gtfs.zip --end 25800 --workers 1 2 --repeat 1 --custom-callback
