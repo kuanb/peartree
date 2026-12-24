@@ -90,7 +90,7 @@ pub fn read_stop_times(
     selected_trips: HashSet<String>,
 ) -> PyResult<EncodedColumns> {
     let (names, columns) = py
-        .allow_threads(|| parse(path, &selected_trips))
+        .detach(|| parse(path, &selected_trips))
         .map_err(PyValueError::new_err)?;
     Ok(names
         .into_iter()
