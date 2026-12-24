@@ -90,7 +90,7 @@ impl NativeTimetable {
         {
             return Err(PyValueError::new_err("Invalid round stop index"));
         }
-        Ok(py.allow_threads(|| self.scan(ready, earlier, target, arrival_limit)))
+        Ok(py.detach(|| self.scan(ready, earlier, target, arrival_limit)))
     }
 }
 
