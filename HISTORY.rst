@@ -1,6 +1,12 @@
 History
 =======
 
+1.1.1
+-----
+
+* Add a native install extra that pulls in prebuilt Rust timetable routing
+  wheels from PyPI on supported platforms.
+
 1.1.0
 -----
 

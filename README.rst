@@ -20,7 +20,7 @@ Above, an example of multiple Bay Area transit operators being incrementally loa
 Installation
 ------------
 
-Peartree 1.0 supports Python 3.11 through 3.13.
+Peartree supports Python 3.11 through 3.13.
 
 .. code:: console
 
@@ -32,6 +32,19 @@ use ``python -m pip install -e '.[test,plot]'`` to install dependencies and
 test tools. This replaces the separate requirements files and
 ``python setup.py`` commands used by 0.6.x. Add ``notebooks`` to the extras
 when using the examples with Jupyter.
+
+To install Peartree with optional Rust timetable routing, use either command.
+
+.. code:: console
+
+    python -m pip install 'peartree[native]'
+    uv add 'peartree[native]'
+
+The native extra is available from Peartree 1.1.1. Prebuilt wheels support
+CPython 3.11 through 3.13 on Apple Silicon macOS 11+ and glibc 2.28+ Linux
+on x86-64 and ARM64. Installing a compatible wheel requires no Rust toolchain.
+Use ``backend="auto"`` in ``build_timetable`` to select Rust when available.
+The base install provides Python routing on the other supported platforms.
 
 Read the `Peartree documentation <https://kuanbutts.com/peartree/>`_
 for graph and timetable examples and the 1.0 migration guide.

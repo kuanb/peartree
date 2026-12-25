@@ -42,9 +42,15 @@ shasum -a 256 /tmp/peartree-release/*
    `peartree-native` for the companion wheels. The two PyPI projects trust
    `publish-pypi.yml` in the `pypi` and `pypi-native` GitHub environments,
    respectively.
-4. Verify a clean installation from PyPI, the GitHub release downloads,
-   and the public documentation links. Keep the release report and checksums
-   with the GitHub release.
+4. When releasing a new version of the native companion, publish its
+   verified wheels to the `peartree-native` PyPI project before releasing
+   any Peartree version that depends on them. Publish wheels for the
+   supported platforms so selecting `peartree[native]` needs no toolchain.
+5. Verify clean installations of `peartree` and `peartree[native]` from
+   PyPI. Build a timetable with `backend="auto"` after installing the extra
+   and confirm that `timetable.backend == "rust"`. Check the GitHub release
+   downloads and the public documentation links. Keep the release report
+   and checksums with the GitHub release.
 
 ## Recovery
 
