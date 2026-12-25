@@ -55,9 +55,20 @@ km/h. See the offline [one-way walk example](https://github.com/kuanb/peartree/b
 
 ## Optional native boarding scans
 
-With a compatible `peartree-native` wheel installed, pass `backend="rust"` to
-`build_timetable` to require native scans or use `backend="auto"` to allow
-falling back to Python. The default remains `backend="python"`.
+Install the native extra on a platform with a compatible wheel.
+
+```sh
+python -m pip install 'peartree[native]'
+uv add 'peartree[native]'
+```
+
+This extra is available from Peartree 1.1.1. PyPI provides prebuilt wheels
+for CPython 3.11 through 3.13 on Apple Silicon macOS 11+ and glibc 2.28+
+Linux on x86-64 and ARM64. Wheel installs require no Rust toolchain.
+
+Pass `backend="rust"` to `build_timetable` to require native scans or use
+`backend="auto"` to allow falling back to Python. The default is
+`backend="python"`.
 `timetable.backend` reports the backend in use. The route function and its
 journey and leg types work the same way with either backend.
 

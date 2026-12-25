@@ -5,6 +5,12 @@ The optional PyO3 extension accelerates the boarding-round scans used by
 is built. The Python API, walking and transfer behavior, and itinerary objects
 are shared with the default backend.
 
+Install Peartree and the prebuilt extension together with
+`python -m pip install 'peartree[native]'` or
+`uv add 'peartree[native]'`. The extra is available from Peartree 1.1.1.
+Wheels support CPython 3.11 through 3.13 on Apple Silicon macOS 11+ and
+glibc 2.28+ Linux on x86-64 and ARM64.
+
 Build a local wheel with Rust 1.86 or later and Maturin.
 
 ```sh

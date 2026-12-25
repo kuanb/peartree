@@ -1646,6 +1646,9 @@ docs = [
     { name = "matplotlib" },
     { name = "mkdocs" },
 ]
+native = [
+    { name = "peartree-native" },
+]
 notebooks = [
     { name = "notebook" },
 ]
@@ -1679,6 +1682,7 @@ requires-dist = [
     { name = "osmnx", marker = "extra == 'osm'", specifier = ">=2.0.0" },
     { name = "pandas", specifier = ">=2.2.3" },
     { name = "partridge", specifier = ">=1.1.2,<1.2" },
+    { name = "peartree-native", marker = "extra == 'native'", specifier = ">=0.1.0,<0.2" },
     { name = "psutil", marker = "extra == 'benchmark'", specifier = ">=6" },
     { name = "pyproj", specifier = ">=3.6.1" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3" },
@@ -1687,12 +1691,22 @@ requires-dist = [
     { name = "scipy", marker = "extra == 'analysis'", specifier = ">=1.13.1" },
     { name = "shapely", specifier = ">=2.0.4" },
 ]
-provides-extras = ["plot", "osm", "analysis", "analysis-rust", "docs", "test", "benchmark", "notebooks"]
+provides-extras = ["plot", "osm", "analysis", "analysis-rust", "native", "docs", "test", "benchmark", "notebooks"]
 
 [package.metadata.requires-dev]
 lint = [
     { name = "pre-commit", specifier = ">=4.0" },
     { name = "ruff", specifier = ">=0.11" },
+]
+
+[[package]]
+name = "peartree-native"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/14/b7/82807e88d606dec47925e3aacb443961eaae2229c95857d03315a2899d08/peartree_native-0.1.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:3b46508cc8ad6f453c82e884c2c8d6f18eabbd003e9e75f27ff14e6f5b34c616", size = 259771, upload-time = "2026-12-25T00:18:25.786Z" },
+    { url = "https://files.pythonhosted.org/packages/41/c4/1dbe21ed7bd230ad2e1b24dd92bfdba11385e5c2eebccc2521821c3ba61f/peartree_native-0.1.0-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:167bf1df5fc6ce593c7c95acb30c4a4f82392bb329e638df88943556a07c9761", size = 259697, upload-time = "2026-12-25T00:18:26.965Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/09/91e87bb3f992969707b6d2226f209dc4af57d7b20ae77087c935a66cff79/peartree_native-0.1.0-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:cb6f18588dd8400db37e4ec8825755f357553a0e9ed0f03b8be7491020e8b6b2", size = 265058, upload-time = "2026-12-25T00:18:27.969Z" },
 ]
 
 [[package]]
