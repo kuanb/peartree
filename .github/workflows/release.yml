@@ -1,0 +1,282 @@
+name: Release Peartree
+run-name: Peartree ${{ inputs.tag }} ${{ inputs.dry_run && '(dry run)' || '(publish)' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag matching the version already merged to master (for example, v1.2.0)
+        required: true
+        type: string
+      dry_run:
+        description: Build and test the artifacts without publishing
+        default: true
+        type: boolean
+      native:
+        description: Build a new version of the peartree-native companion wheels
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: peartree-release-${{ inputs.dry_run && 'dry-run' || 'production' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      native-version: ${{ steps.version.outputs.native-version }}
+    steps:
+      - name: Require protected master and passing PR checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROTECTED_REF: ${{ github.ref_protected }}
+        run: |
+          if [[ "$GITHUB_REPOSITORY" != kuanb/peartree ||
+                "$GITHUB_REF" != refs/heads/master || "$PROTECTED_REF" != true ]]; then
+            echo 'Run releases from protected kuanb/peartree master.' >&2
+            exit 1
+          fi
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -er --arg commit "$GITHUB_SHA" '[.[] | select(.merge_commit_sha == $commit and
+              .base.ref == "master" and .merged_at != null)] | first.number')"
+          gh pr checks "$pr" --repo "$GITHUB_REPOSITORY" --required --json name,state,bucket |
+            jq -e 'length > 0 and all(.[]; .bucket == "pass")'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+      - name: Verify release metadata
+        id: version
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${RELEASE_TAG#v}"
+          test "$(python -c 'from runpy import run_path; print(run_path("peartree/__version__.py")["__version__"])')" = "$version"
+          grep -Fx "$version" HISTORY.rst
+          native_version="$(python - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          project = tomllib.loads(Path("native/pyproject.toml").read_text())["project"]
+          crate = tomllib.loads(Path("native/Cargo.toml").read_text())["package"]
+          if project["version"] != crate["version"]:
+              raise SystemExit("The native Python and Rust manifests specify different versions.")
+          print(project["version"])
+          PY
+          )"
+          [[ "$native_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          {
+            printf 'version=%s\n' "$version"
+            printf 'native-version=%s\n' "$native_version"
+          } >> "$GITHUB_OUTPUT"
+
+  build-native:
+    needs: plan
+    if: inputs.native
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, target: aarch64-apple-darwin, manylinux: ''}
+          - {os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, manylinux: '2_28'}
+          - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, manylinux: '2_28'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          rust-toolchain: '1.86.0'
+          args: --locked --release --manifest-path native/Cargo.toml --interpreter python3.13 --out dist
+      - name: Check and import the wheel on its target platform
+        run: |
+          python -m pip install twine
+          python -m twine check --strict dist/*.whl
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -I -c 'from _peartree_native import NativeTimetable'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  build:
+    needs: [plan, build-native]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-native.result == 'success' || (!inputs.native && needs.build-native.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      NATIVE_VERSION: ${{ needs.plan.outputs.native-version }}
+      INCLUDE_NATIVE: ${{ inputs.native }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
+      - name: Build and test Python distributions
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+          bash ci/smoke-dist.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.native
+        with:
+          pattern: native-*
+          path: dist
+          merge-multiple: true
+      - name: Verify the final artifact set and install the native extra
+        run: |
+          native_args=()
+          companion="peartree-native==$NATIVE_VERSION"
+          if [[ "$INCLUDE_NATIVE" == true ]]; then
+            native_args=(--native-version "$NATIVE_VERSION")
+            companion="./dist/peartree_native-$NATIVE_VERSION-cp311-abi3-manylinux_2_28_x86_64.whl"
+          fi
+          python ci/release_assets.py manifest dist "$VERSION" "${native_args[@]}"
+          python -m venv "$RUNNER_TEMP/native-smoke"
+          py="$RUNNER_TEMP/native-smoke/bin/python"
+          "$py" -m pip install --only-binary=peartree-native \
+            "./dist/peartree-$VERSION-py3-none-any.whl[native]" "$companion"
+          "$py" -I ci/smoke_install.py tests/fixtures/tiny_gtfs.zip \
+            examples/data/ac_transit_walkthrough.zip rust
+      - name: Rehearse upload without credentials
+        if: inputs.dry_run
+        run: uv publish --dry-run --trusted-publishing never dist/*.whl dist/*.tar.gz
+      - name: Reject conflicting files on PyPI before publishing
+        if: ${{ !inputs.dry_run }}
+        run: |
+          python ci/release_assets.py verify-index dist peartree "$VERSION" --allow-partial
+          if [[ "$INCLUDE_NATIVE" == true ]]; then
+            python ci/release_assets.py verify-index dist peartree-native "$NATIVE_VERSION" --allow-partial
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-release
+          path: dist/
+          if-no-files-found: error
+
+  github-release:
+    needs: build
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' && github.ref_protected }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-release
+          path: dist
+      - name: Verify, stage, and publish GitHub assets
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: bash ci/stage_release.sh dist
+
+  pypi:
+    needs: [plan, github-release]
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' && github.ref_protected }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      INCLUDE_NATIVE: ${{ inputs.native }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      NATIVE_VERSION: ${{ needs.plan.outputs.native-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-release
+          path: dist
+      - name: Dispatch and verify trusted uploads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          publish() {
+            local project="$1" version="$2" run_id
+            run_id="$(jq -n --arg tag "$RELEASE_TAG" --arg package "$project" \
+              '{ref: "master", return_run_details: true, inputs: {tag: $tag, package: $package}}' |
+              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/publish-pypi.yml/dispatches" \
+                --method POST --input - --jq .workflow_run_id)"
+            [[ "$run_id" =~ ^[0-9]+$ ]]
+            gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 10
+            python ci/release_assets.py verify-index dist "$project" "$version"
+          }
+
+          if [[ "$INCLUDE_NATIVE" == true ]]; then
+            publish peartree-native "$NATIVE_VERSION"
+          fi
+          publish peartree "$VERSION"
+      - name: Smoke-test the public PyPI installs
+        run: |
+          for backend in python rust; do
+            python -m venv "$RUNNER_TEMP/published-$backend"
+            py="$RUNNER_TEMP/published-$backend/bin/python"
+            requirements=("peartree==$VERSION")
+            if [[ "$backend" == rust ]]; then
+              requirements=("peartree[native]==$VERSION" "peartree-native==$NATIVE_VERSION")
+            fi
+            for attempt in {1..6}; do
+              if "$py" -m pip install --no-cache-dir --index-url https://pypi.org/simple \
+                --only-binary=peartree-native "${requirements[@]}"; then
+                break
+              fi
+              test "$attempt" -lt 6
+              sleep 10
+            done
+            "$py" -I ci/smoke_install.py tests/fixtures/tiny_gtfs.zip \
+              examples/data/ac_transit_walkthrough.zip "$backend"
+          done

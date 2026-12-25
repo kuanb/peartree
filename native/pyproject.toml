@@ -6,6 +6,7 @@ build-backend = "maturin"
 name = "peartree-native"
 version = "0.1.0"
 description = "Optional Rust routing kernels for Peartree"
+readme = "README.md"
 requires-python = ">=3.11,<3.14"
 
 [tool.maturin]
