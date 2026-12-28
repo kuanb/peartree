@@ -55,7 +55,8 @@ def summarize_edge_costs(
     return pd.DataFrame(results_mtx, columns=df.columns)
 
 
-def generate_summary_edge_costs(all_edge_costs: pd.DataFrame) -> pd.DataFrame:
+def generate_summary_edge_costs(
+        all_edge_costs: pd.DataFrame, *, include_trip_counts: bool = False) -> pd.DataFrame:
     """
     Given a dataframe of edges costs, get the average for each \
     from node - to node pair
@@ -64,16 +65,20 @@ def generate_summary_edge_costs(all_edge_costs: pd.DataFrame) -> pd.DataFrame:
     ----------
     all_edge_costs : pd.DataFrame
         A DataFrame of node pairs with associated impedance values
+    include_trip_counts : bool
+        Count distinct trip IDs per directed pair. Requires a trip_id column.
 
     Returns
     -------
     summary_edge_costs : pd.DataFrame
         Edge costs grouped by from-to node pairs.
     """
-    return (
-        all_edge_costs.groupby(['from_stop_id', 'to_stop_id'], as_index=False)
-        .edge_cost.mean()[['edge_cost', 'from_stop_id', 'to_stop_id']]
-    )
+    grouped = all_edge_costs.groupby(['from_stop_id', 'to_stop_id'], as_index=False)
+    columns = ['edge_cost', 'from_stop_id', 'to_stop_id']
+    if include_trip_counts:
+        summary = grouped.agg(edge_cost=('edge_cost', 'mean'), trip_count=('trip_id', 'nunique'))
+        return summary[columns + ['trip_count']]
+    return grouped.edge_cost.mean()[columns]
 
 
 def summarize_waits_at_one_stop(stop_df: pd.DataFrame) -> float:
@@ -152,13 +157,14 @@ def _linearly_interpolate_infill_times(stop_times):
     return pd.concat([stop_times[~incomplete], *repaired]).sort_index()
 
 
-def _generate_route_processing_results(stop_times, trips, start, end, stop_cost_method):
+def _generate_route_processing_results(
+        stop_times, trips, start, end, stop_cost_method, *, include_trip_counts=False):
     columns = ['trip_id', 'route_id']
     if 'direction_id' in trips:
         columns.append('direction_id')
     # The left merge preserves the pre-sorted order within each trip.
     joined = stop_times.merge(trips[columns], on='trip_id', validate='many_to_one')
-    edges = observed_edges(joined, start, end)
+    edges = observed_edges(joined, start, end, include_trip_ids=include_trip_counts)
     waits = wait_observations(start, end, joined, stop_cost_method)
     return edges, waits.drop(columns='route_id')
 
@@ -182,7 +188,9 @@ def generate_edge_and_wait_values(
         target_time_end: int,
         interpolate_times: bool,
         stop_cost_method: Any,
-        use_multiprocessing: bool) -> Tuple[pd.DataFrame, pd.DataFrame]:
+        use_multiprocessing: bool,
+        *,
+        include_trip_counts: bool = False) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Generates 2 DataFrames, one of the stops with their associated boarding \
     cost information and one for the edges with their associated impedance \
@@ -214,6 +222,8 @@ def generate_edge_and_wait_values(
         value, in seconds, for that stop.
     use_multiprocessing : bool
         Deprecated compatibility argument. Graph costing runs serially.
+    include_trip_counts : bool
+        Retain the trip ID on each observed edge for distinct trip counting.
 
     Returns
     -------
@@ -232,7 +242,8 @@ def generate_edge_and_wait_values(
         stop_times = _linearly_interpolate_infill_times(stop_times)
     trips = feed.trips[feed.trips.route_id.isin(feed.routes.route_id)]
     all_edge_costs, all_wait_times = _generate_route_processing_results(
-        stop_times, trips, target_time_start, target_time_end, stop_cost_method)
+        stop_times, trips, target_time_start, target_time_end, stop_cost_method,
+        include_trip_counts=include_trip_counts)
     endpoints = set(all_edge_costs.from_stop_id) | set(all_edge_costs.to_stop_id)
     timestamps = stop_times.departure_time
     window_stops = stop_times.loc[timestamps.ge(target_time_start) &

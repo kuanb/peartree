@@ -21,13 +21,21 @@ explicit departures before it can be analyzed. [GTFS Schedule reference](https:/
 | Object | Attributes |
 | --- | --- |
 | Node | `x` and `y` in the graph CRS, `boarding_cost` in seconds, `modes`, `feed`, original `stop_id` |
-| Transit edge | `length` in seconds and `mode="transit"` |
+| Transit edge | `length` in seconds, `mode="transit"`, and optional `trip_count` |
 | Walk transfer | `length` in seconds, `mode="walk"`, and `transfer=True` |
 
 Node names combine the feed name and original stop ID. Use distinct feed
 names when stacking feeds. The default geographic CRS is EPSG:4326 with
 longitude as x and latitude as y. `peartree.reproject` creates a copy in
 the target EPSG CRS.
+
+Pass `include_trip_counts=True` to `load_feed_as_graph` to add an integer
+`trip_count` to scheduled transit edges. It counts distinct trips in the
+selected feed with a traversal of the directed stop pair that overlaps the
+graph's time window under the travel-cost rules. A trip that
+loops through the pair counts once. Counts are per feed, so identical trip
+IDs in stacked feeds are independent. Walk transfers and synthetic edges
+omit the attribute. Graph ZIP export preserves it.
 
 Default boarding estimates use departures where ordinary boarding is allowed
 inside the time window. They approximate uniform passenger arrival and cap

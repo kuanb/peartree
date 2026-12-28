@@ -49,7 +49,8 @@ def load_feed_as_graph(feed: ptg.gtfs.Feed,
                        impute_walk_transfers: bool=False,
                        use_multiprocessing: bool=False,
                        *,
-                       include_route_geometry: bool=False):
+                       include_route_geometry: bool=False,
+                       include_trip_counts: bool=False):
     """
     Convert a feed object into a NetworkX Graph, or connect to an existing \
     NetworkX graph if one is supplied.
@@ -101,6 +102,8 @@ def load_feed_as_graph(feed: ptg.gtfs.Feed,
         Deprecated compatibility argument. Graph costing runs serially.
     include_route_geometry : bool
         Preserve separate WGS84 route patterns for plotting.
+    include_trip_counts : bool
+        Add a distinct scheduled trip count to each directed transit edge.
 
     Returns
     -------
@@ -130,7 +133,8 @@ def load_feed_as_graph(feed: ptg.gtfs.Feed,
                                                            fallback_stop_cost,
                                                            interpolate_times,
                                                            stop_cost_method,
-                                                           use_multiprocessing)
+                                                           use_multiprocessing,
+                                                           include_trip_counts=include_trip_counts)
 
     # This is a flag used to check if we need to run any additional steps
     # after the feed is returned to ensure that new nodes and edge can connect
