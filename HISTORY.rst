@@ -1,6 +1,13 @@
 History
 =======
 
+1.2.0
+-----
+
+* Add ``include_trip_counts=True`` to ``load_feed_as_graph``. Each directed
+  transit edge can carry a ``trip_count`` of distinct scheduled trips that
+  traverse the stop pair during the selected time window.
+
 1.1.1
 -----
 
