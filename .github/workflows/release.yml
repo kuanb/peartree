@@ -196,7 +196,8 @@ jobs:
 
   github-release:
     needs: build
-    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' && github.ref_protected }}
+    # A routine release skips build-native. Check the completed build directly.
+    if: ${{ !cancelled() && !inputs.dry_run && needs.build.result == 'success' && github.ref == 'refs/heads/master' && github.ref_protected }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -218,7 +219,7 @@ jobs:
 
   pypi:
     needs: [plan, github-release]
-    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' && github.ref_protected }}
+    if: ${{ !cancelled() && !inputs.dry_run && needs.plan.result == 'success' && needs.github-release.result == 'success' && github.ref == 'refs/heads/master' && github.ref_protected }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -280,3 +281,18 @@ jobs:
             "$py" -I ci/smoke_install.py tests/fixtures/tiny_gtfs.zip \
               examples/data/ac_transit_walkthrough.zip "$backend"
           done
+
+  release-result:
+    needs: pypi
+    if: ${{ !cancelled() && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require verified PyPI publication
+        env:
+          PUBLISH_RESULT: ${{ needs.pypi.result }}
+        run: |
+          if [[ "$PUBLISH_RESULT" != success ]]; then
+            echo "::error::The PyPI publishing job ended with $PUBLISH_RESULT."
+            exit 1
+          fi
