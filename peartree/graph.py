@@ -55,7 +55,9 @@ def generate_summary_graph_elements(
         fallback_stop_cost: float,
         interpolate_times: bool,
         stop_cost_method: Any,
-        use_multiprocessing: bool) -> Tuple[pd.DataFrame, pd.DataFrame]:
+        use_multiprocessing: bool,
+        *,
+        include_trip_counts: bool = False) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Takes in a feed with a series of settings and produces two results: \
     a table of edge costs and a table of stop (or nodes).
@@ -98,6 +100,8 @@ def generate_summary_graph_elements(
         This is a flag to tell the peartree model whether to attempt to \
         parallelize the computing of route-stop average wait times. It can \
         be helpful in speeding up evaluation of larger GTFS feeds.
+    include_trip_counts : bool
+        Include a count of distinct scheduled trips for each directed edge.
 
 
     Returns
@@ -119,12 +123,14 @@ def generate_summary_graph_elements(
         target_time_end,
         interpolate_times,
         stop_cost_method,
-        use_multiprocessing)
+        use_multiprocessing,
+        include_trip_counts=include_trip_counts)
 
     # Same sanity checks on the output before we continue
     _verify_outputs(all_edge_costs, all_wait_times)
 
-    summary_edge_costs = generate_summary_edge_costs(all_edge_costs)
+    summary_edge_costs = generate_summary_edge_costs(
+        all_edge_costs, include_trip_counts=include_trip_counts)
     wait_times_by_stop = generate_summary_wait_times(all_wait_times,
                                                      fallback_stop_cost)
 
@@ -276,11 +282,15 @@ def _add_nodes_and_edges(G: nx.MultiDiGraph,
         sid = str(row.stop_id)
         G.add_node(sid_lookup[sid], boarding_cost=float(row.avg_cost), modes=row.modes,
                    x=float(x), y=float(y), feed=name, stop_id=sid)
+    has_trip_counts = 'trip_count' in summary_edge_costs
     for row in edge_rows:
         source, target = sid_lookup[str(row.from_stop_id)], sid_lookup[str(row.to_stop_id)]
-        G.add_edge(source, target, length=float(row.edge_cost), mode='transit')
+        attributes = {'length': float(row.edge_cost), 'mode': 'transit'}
+        if has_trip_counts:
+            attributes['trip_count'] = int(row.trip_count)
+        G.add_edge(source, target, **attributes)
         if bidirectional and source != target:
-            G.add_edge(target, source, length=float(row.edge_cost), mode='transit')
+            G.add_edge(target, source, **attributes)
     return sid_lookup
 
 

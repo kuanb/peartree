@@ -1,11 +1,14 @@
 import json
 import os
+from types import SimpleNamespace
 
 import geopandas as gpd
 import networkx as nx
 import numpy as np
+import pandas as pd
 import partridge as ptg
 import pytest
+from peartree.archive import graph_from_zip, save_graph_to_zip
 from peartree.graph import InsufficientSummaryResults
 from peartree.paths import (InvalidGTFS, InvalidTimeBracket,
                             get_representative_feed, load_feed_as_graph,
@@ -214,6 +217,54 @@ def test_feed_edge_types():
     # And make sure the correct number were made
     assert transit_count == 1938
     assert walk_count == 864
+
+
+def test_optional_trip_counts_use_distinct_trips_per_directed_pair(tmp_path):
+    scheduled = {
+        '001': [('a', 90), ('b', 110), ('a', 120), ('b', 150)],
+        '002': [('a', 160), ('b', 170)],
+        'ends-at-start': [('a', 80), ('b', 100)],
+        'starts-at-end': [('a', 200), ('b', 210)],
+    }
+    feed = SimpleNamespace(
+        frequencies=pd.DataFrame(),
+        routes=pd.DataFrame({'route_id': ['r'], 'route_type': [3]}),
+        trips=pd.DataFrame({'trip_id': list(scheduled), 'route_id': 'r'}),
+        stops=pd.DataFrame({
+            'stop_id': ['a', 'b'],
+            'stop_lat': [37.80, 37.81],
+            'stop_lon': [-122.27, -122.27],
+        }),
+        stop_times=pd.DataFrame(
+            [(trip, stop, sequence, time, time)
+             for trip, visits in scheduled.items()
+             for sequence, (stop, time) in enumerate(visits, start=1)],
+            columns=['trip_id', 'stop_id', 'stop_sequence', 'arrival_time', 'departure_time'],
+        ),
+    )
+
+    base = load_feed_as_graph(feed, 100, 200, name='first')
+    assert all('trip_count' not in data for _, _, data in base.edges(data=True))
+    graph = load_feed_as_graph(feed, 100, 200, name='first', include_trip_counts=True)
+    assert graph.edges['first_a', 'first_b', 0] == {
+        'length': 20.0, 'mode': 'transit', 'trip_count': 2,
+    }
+    assert graph.edges['first_b', 'first_a', 0]['trip_count'] == 1
+    for source, target, key, data in base.edges(keys=True, data=True):
+        assert graph.edges[source, target, key]['length'] == data['length']
+
+    load_feed_as_graph(feed, 100, 200, name='second', existing_graph=graph,
+                       include_trip_counts=True)
+    assert graph.edges['first_a', 'first_b', 0]['trip_count'] == 2
+    assert graph.edges['second_a', 'second_b', 0]['trip_count'] == 2
+    transfers = [data for _, _, data in graph.edges(data=True) if data.get('transfer')]
+    assert transfers
+    assert all('trip_count' not in data for data in transfers)
+
+    archive = tmp_path / 'counted.zip'
+    save_graph_to_zip(graph, archive)
+    count = graph_from_zip(archive).edges['first_a', 'first_b', 0]['trip_count']
+    assert type(count) is int and count == 2
 
 
 def test_feed_to_graph_path():

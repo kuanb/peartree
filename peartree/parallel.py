@@ -99,7 +99,7 @@ def generate_wait_times(start, end, trip_stops, stop_cost_method):
             for direction, column in [(0, 'wait_dir_0'), (1, 'wait_dir_1'), (None, 'wait_unknown')]}
 
 
-def observed_edges(ordered, start, end):
+def observed_edges(ordered, start, end, *, include_trip_ids=False):
     grouped = ordered.groupby('trip_id', sort=False)
     next_stop = grouped.stop_id.shift(-1)
     next_arrival = grouped.arrival_time.shift(-1)
@@ -112,11 +112,14 @@ def observed_edges(ordered, start, end):
              InvalidTravelTimeWarning, stacklevel=2)
     overlaps = departure.lt(end) & (next_arrival.gt(start) | duration.eq(0) & next_arrival.eq(start))
     use = valid & duration.ge(0) & overlaps
-    return pd.DataFrame({
+    columns = {
         'edge_cost': duration[use],
         'from_stop_id': ordered.loc[use, 'stop_id'],
         'to_stop_id': next_stop[use],
-    }).reset_index(drop=True)
+    }
+    if include_trip_ids:
+        columns['trip_id'] = ordered.loc[use, 'trip_id']
+    return pd.DataFrame(columns).reset_index(drop=True)
 
 
 def generate_all_observed_edge_costs(trip_stops, start=-np.inf, end=np.inf):
